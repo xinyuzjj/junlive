@@ -7,7 +7,7 @@ use crate::model::*;
 use crate::net;
 use crate::proxy;
 use serde_json::Value;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 fn hdr(rid: &str) -> Vec<(String, String)> {
     vec![
@@ -134,17 +134,42 @@ fn parse_categories(v: &Value) -> Vec<Category> {
 
 pub async fn categories() -> Result<Vec<Category>, String> {
     match fetch_categories().await {
-        Ok(v) if !v.is_empty() => Ok(v),
+        Ok(v) if !v.is_empty() => Ok(with_extra(v)),
         // 首页结构变了就退回硬编码的六个顶级项，至少别让分类页空着
-        _ => Ok(CATS
-            .iter()
-            .map(|(n, id)| Category {
-                id: (*id).to_string(),
-                name: (*n).to_string(),
-                children: vec![],
-            })
-            .collect()),
+        _ => Ok(with_extra(
+            CATS.iter()
+                .map(|(n, id)| Category {
+                    id: (*id).to_string(),
+                    name: (*n).to_string(),
+                    children: vec![],
+                })
+                .collect(),
+        )),
     }
+}
+
+/// 首页 `categoryData` 只给 8 个一级分类（「游戏」下 7 个），棋牌类一个都没有。
+/// 下面这些是官网分类页里的叶子分区，id 格式同 `Category.id`（`type_id`）。
+/// 抖音的分区表没有枚举接口，只能写死这一小份。
+const EXTRA_CATS: &[(&str, &str)] = &[
+    ("1_1010062", "欢乐斗地主"),
+    ("1_1010004", "JJ斗地主"),
+    ("1_1010012", "途游斗地主"),
+    ("1_1010059", "腾讯欢乐麻将"),
+    ("1_1010094", "JJ麻将"),
+];
+
+fn with_extra(mut cats: Vec<Category>) -> Vec<Category> {
+    for (id, name) in EXTRA_CATS {
+        if !cats.iter().any(|c| c.name.as_str() == *name) {
+            cats.push(Category {
+                id: (*id).to_string(),
+                name: (*name).to_string(),
+                children: vec![],
+            });
+        }
+    }
+    cats
 }
 
 /// 百分比编码（a_bogus 里可能带 + / = 等字符）
@@ -192,6 +217,82 @@ static MS_TOKEN: OnceLock<String> = OnceLock::new();
 
 fn ms_token() -> String {
     MS_TOKEN.get_or_init(|| gen_ms_token(107)).clone()
+}
+
+/// ttwid —— 抖音的接口**没有它时返回 200 + 空 body**。
+///
+/// 用户报的「error decoding response body」就是这个：reqwest 对着 0 字节的
+/// 200 响应调 `.json()`，抛的不是 JSON 语法错误而是「读不出 body」。
+/// 实测：不带 cookie → 0 字节；只带一个 ttwid → 正常 JSON。
+/// 老做法是先进房间页拿 cookie，页面将近 1MB，慢一点就超时 → 拿不到 ttwid →
+/// 正好落进这个坑。所以改成自己向注册接口要一个，跟页面无关。
+static TTWID: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn ttwid_cell() -> &'static Mutex<Option<String>> {
+    TTWID.get_or_init(|| Mutex::new(None))
+}
+
+async fn ensure_ttwid(c: &reqwest::Client) -> Option<String> {
+    if let Some(t) = ttwid_cell().lock().ok().and_then(|g| g.clone()) {
+        return Some(t);
+    }
+    let resp = c
+        .post("https://ttwid.bytedance.com/ttwid/union/register/")
+        .header("Content-Type", "application/json")
+        .body(
+            r#"{"region":"cn","aid":1768,"needFid":false,"service":"www.ixigua.com","migrate_info":{"ticket":"","source":"node"},"cbUrlProtocol":"https","union":true}"#,
+        )
+        .send()
+        .await
+        .ok()?;
+    let t = resp
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|s| {
+            s.split("ttwid=")
+                .nth(1)
+                .map(|v| v.split(';').next().unwrap_or("").trim().to_string())
+        })
+        .filter(|s| !s.is_empty())?;
+    if let Ok(mut w) = ttwid_cell().lock() {
+        *w = Some(t.clone());
+    }
+    Some(t)
+}
+
+/// 请求抖音接口并解析 JSON；body 为空（= 这次没会话）就换显式 ttwid 再试一次。
+///
+/// 第一次仍然走 cookie_store 里的会话：抖音的翻页靠会话连续（见 `rooms()` 的
+/// msToken 注释），不能每页都自己塞一个 Cookie 头。
+async fn fetch_json(c: &reqwest::Client, url: &str, referer: &str) -> Result<Value, String> {
+    let mut last = String::from("抖音接口不可用");
+    for attempt in 0..2 {
+        let mut rb = c.get(url).header("Referer", referer);
+        if attempt == 1 {
+            match ensure_ttwid(c).await {
+                Some(t) => rb = rb.header("Cookie", format!("ttwid={t}")),
+                None => {
+                    last = "拿不到 ttwid".into();
+                    continue;
+                }
+            }
+        }
+        let resp = rb.send().await.map_err(|e| e.to_string())?;
+        let status = resp.status();
+        let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+        if bytes.is_empty() {
+            last = format!("抖音接口返回空数据（HTTP {status}）");
+            // 缓存的 ttwid 可能已经失效，清掉下次重取
+            if let Ok(mut w) = ttwid_cell().lock() {
+                *w = None;
+            }
+            continue;
+        }
+        return serde_json::from_slice(&bytes).map_err(|e| format!("抖音返回内容解析失败：{e}"));
+    }
+    Err(format!("{last}，请稍后重试"))
 }
 
 pub async fn rooms(category: &str, page: u32) -> Result<RoomList, String> {
@@ -248,15 +349,7 @@ pub async fn rooms(category: &str, page: u32) -> Result<RoomList, String> {
         "https://live.douyin.com/webcast/web/partition/detail/room/v2/?{q}&a_bogus={}",
         pct(&sign)
     );
-    let v: Value = c
-        .get(&url)
-        .header("Referer", "https://live.douyin.com/")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
+    let v: Value = fetch_json(&c, &url, "https://live.douyin.com/").await?;
 
     let mut list = Vec::new();
     if let Some(arr) = v["data"]["data"].as_array() {
@@ -324,24 +417,20 @@ pub async fn search(keyword: &str, page: u32) -> Result<RoomList, String> {
 pub async fn room_detail(room_id: &str) -> Result<RoomDetail, String> {
     let rid = extract_rid(room_id);
     let c = net::direct();
-    let _ = c
-        .get(format!("https://live.douyin.com/{rid}"))
-        .header("User-Agent", net::UA)
-        .send()
-        .await;
+    // 预热 cookie：这个页面将近 1MB，网络慢时会一直拖着进房。3 秒拿不到就算了，
+    // ttwid 由 fetch_json 自己兜底。
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        c.get(format!("https://live.douyin.com/{rid}"))
+            .header("User-Agent", net::UA)
+            .send(),
+    )
+    .await;
 
     let url = format!(
         "https://live.douyin.com/webcast/room/web/enter/?aid=6383&app_name=douyin_web&live_id=1&device_platform=web&language=zh-CN&enter_from=web_live&cookie_enabled=true&screen_width=1920&screen_height=1080&browser_language=zh-CN&browser_platform=Win32&browser_name=Chrome&browser_version=131.0.0.0&web_rid={rid}"
     );
-    let v: Value = c
-        .get(&url)
-        .header("Referer", format!("https://live.douyin.com/{rid}"))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
+    let v: Value = fetch_json(&c, &url, &format!("https://live.douyin.com/{rid}")).await?;
 
     let data = &v["data"];
     if data.is_null() {

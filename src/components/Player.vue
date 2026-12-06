@@ -538,11 +538,16 @@ function attach(p: PlayUrl | null) {
       },
     );
     player.attachMediaElement(v);
-    player.on(mpegts.Events.ERROR, (_t: unknown, d: unknown) => {
-      // 同样是地址过期占多数（斗鱼的 FLV 地址 300 秒就失效），
-      // 原地重连没用，得重新解析。
+    player.on(mpegts.Events.ERROR, (type: unknown, detail: unknown) => {
+      // 地址过期 / 上游断流占多数，原地重连用的是旧地址，得让上层重新解析。
       askRefresh("FLV 断流");
-      err.value = `FLV 播放出错：${String(d)}`;
+      // 8 秒限流窗口内的重复错误不再盖一层红色错误层（状态条已经在说正在重连）。
+      // mpegts 的 detail 是英文枚举（UnrecoverableEarlyEof 之类），
+      // 直接甩给用户看不懂，按类型翻成中文。
+      if (!status.value) {
+        const why = String(type) === "MediaError" ? "解码异常" : "连接中断";
+        err.value = `FLV ${why}（${String(detail)}），正在重新连接…`;
+      }
     });
     player.load();
     const pr = player.play() as unknown;

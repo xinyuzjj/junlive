@@ -20,11 +20,15 @@ fn hdr(rid: &str) -> Vec<(String, String)> {
 
 const LIST_API: &str =
     "https://www.huya.com/cache.php?m=LiveList&do=getLiveListByPage&tagAll=0&pageSize=120";
+/// 全站分区表（gid + 名字 + 热度），按 totalCount 降序，和官网导航一个顺序。
+const GAME_API: &str = "https://www.huya.com/cache.php?m=Game&do=getGameList";
+/// 只取热度前 N 个分区：全表 354 个，后面的都是没人的冷门游戏。
+const CATS_LIMIT: usize = 60;
 
 pub async fn categories() -> Result<Vec<Category>, String> {
     let c = net::direct();
     let v: Value = c
-        .get(format!("{LIST_API}&page=1"))
+        .get(GAME_API)
         .header("Referer", "https://www.huya.com/")
         .send()
         .await
@@ -33,39 +37,38 @@ pub async fn categories() -> Result<Vec<Category>, String> {
         .await
         .map_err(|e| e.to_string())?;
 
-    // 这个接口给的是 gameHostName（分类 ID）+ gameFullName（分类名）。
-    // 但真正的房间过滤要靠 liveHttpUI 的 iGid，而它只认数字，
-    // 所以这里把 ID 统一成数字：数字的照抄，字母的只保留能对上号的几个，
-    // 其余先不显示——点了也是空列表，不如不给。
-    let mut seen: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
-    if let Some(arr) = v["data"]["datas"].as_array() {
-        for r in arr {
-            let host = r["gameHostName"].as_str().unwrap_or("");
-            let name = r["gameFullName"].as_str().unwrap_or("");
-            if host.is_empty() || name.is_empty() {
-                continue;
-            }
-            let gid = match host {
-                h if h.chars().all(|ch| ch.is_ascii_digit()) => h.to_string(),
-                "lol" => "1".to_string(),
-                "wzry" => "100004".to_string(),
-                _ => continue,
-            };
-            seen.entry(gid).or_insert(name.to_string());
-        }
-    }
-
+    // 以前用 LiveList 建分区，只拿得到「此刻有房间」的那几个，而且把字母
+    // gameHostName 直接丢掉（iGid 只认数字）—— 结果 主机游戏 / 户外 /
+    // 一起看 / 棋牌休闲 全都看不到。这个接口直接给数字 gid：
+    // 主机游戏 100032、户外 2165、一起看 2135、棋牌休闲 100301、
+    // 欢乐斗地主 1749。
     let mut out = vec![Category {
         id: "all".into(),
         name: "全部".into(),
         children: vec![],
     }];
-    for (gid, name) in seen {
-        out.push(Category {
-            id: gid,
-            name,
-            children: vec![],
-        });
+    let mut seen = std::collections::HashSet::new();
+    if let Some(arr) = v["gameList"].as_array() {
+        for r in arr {
+            let gid = r["gid"].as_i64().unwrap_or(0);
+            let name = r["gameFullName"].as_str().unwrap_or("");
+            if gid <= 0
+                || name.is_empty()
+                || r["isHide"].as_i64() == Some(1)
+                || r["totalCount"].as_i64().unwrap_or(0) <= 0
+                || !seen.insert(gid)
+            {
+                continue;
+            }
+            out.push(Category {
+                id: gid.to_string(),
+                name: name.to_string(),
+                children: vec![],
+            });
+            if out.len() > CATS_LIMIT {
+                break;
+            }
+        }
     }
     Ok(out)
 }

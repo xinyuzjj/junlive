@@ -467,7 +467,14 @@ async fn handle(
     // 关键帧、丢掉 CDN 回吐的重复 GOP —— **不改时间戳**（斗鱼是绝对时间戳，
     // 改了反而坏；上一版就是照虎牙那套改写把斗鱼改崩的）。
     // 参考：github.com/chen-zeong/DTV 的 src-tauri/src/flv_relay.rs
-    if is_flv && status.is_success() && e.flv_reconnect && renew_ctx().is_some() {
+    //
+    // ⚠️ 这条路只给**真能续签**的平台（resolve_fresh_url 只认斗鱼/B站）。
+    // 虎牙以前也被放进来：上游一断就续不出新地址，重试 5 次后把流掐掉，
+    // 播放器报 UnrecoverableEarlyEof —— 就是「虎牙不定时 FLV 错误」。
+    let can_renew = renew_ctx()
+        .map(|c| matches!(c.platform.as_str(), "douyu" | "bilibili"))
+        .unwrap_or(false);
+    if is_flv && status.is_success() && e.flv_reconnect && can_renew {
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
         let headers = e.headers.clone();
         let use_proxy = e.proxy;
