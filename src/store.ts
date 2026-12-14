@@ -22,6 +22,13 @@ export interface FollowItem {
    *   UNKNOWN 还没查到（拉失败也算，按 DTV 的规则不能当成「在播」）
    */
   live?: "LIVE" | "OFFLINE" | "UNKNOWN";
+  /** 置顶：不受开播状态影响，永远排在最前面 */
+  pinned?: boolean;
+}
+
+/** 置顶的排最前，其余按开播状态排 */
+export function followRank(f: FollowItem): number {
+  return (f.pinned ? -10 : 0) + liveRank(f.live);
 }
 
 /** 排序权重：在播最前，未知中间，未开播最后（和 DTV 一致） */
@@ -140,6 +147,16 @@ export const store = reactive({
   catSel: {} as Record<string, { parent: string; sub: string; subsub?: string }>,
 
   /**
+   * 关注列表的滚动位置（首页侧栏 / 关注页各一份，单位像素）。
+   *
+   * 进直播间再返回时整个页面会被重建（router-view 的 :key），滚动位置丢了
+   * 就会被弹回顶部 —— 关注几十个人的时候要找刚才那个很烦。放 store 里，
+   * 重建后 onMounted 读回来即可；不用持久化，关掉应用从头开始无所谓。
+   */
+  homeSideScroll: 0,
+  followPageScroll: 0,
+
+  /**
    * 主题模式：跟随系统 / 浅色 / 深色。
    *
    * 为什么把状态放在 store 而不是组件里：顶栏按钮、启动时的主题应用、
@@ -243,6 +260,16 @@ export const store = reactive({
   clearFollows() {
     this.follows.splice(0, this.follows.length);
     saveFollows([], { force: true });
+  },
+
+  /** 置顶 / 取消置顶某个关注 */
+  togglePin(platform: string, roomId: string) {
+    const f = this.follows.find(
+      (x) => x.platform === platform && x.room_id === roomId,
+    );
+    if (!f) return;
+    f.pinned = !f.pinned;
+    saveFollows(this.follows);
   },
 
   /** 顺带更新头像/昵称（关注时可能是空的，或平台换了头像） */

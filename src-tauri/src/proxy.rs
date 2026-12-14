@@ -29,11 +29,10 @@ pub struct Entry {
     pub headers: Vec<(String, String)>,
     /// 是否走系统代理（海外流）
     pub proxy: bool,
-    /// 是否对 FLV 做「断流重连 + 时间戳改写」。
+    /// 是否走 FLV **续流**（断流 → 重新解析地址 → 在 tag 边界接上）。
     ///
-    /// 只有**短连接**的平台需要（虎牙：二三十秒断一次）。
-    /// 斗鱼 / B站是长连接，套上重连反而会把原本正常的流搞坏
-    /// （重连时新流的时间戳会跳，播放器就卡住），所以按平台分别设置。
+    /// 只有会定期断流的平台需要（斗鱼 300 秒必断、虎牙的直链签名一次一用）。
+    /// 其余平台套上续流反而会把正常的流搞坏，所以按平台分别设置。
     pub flv_reconnect: bool,
 }
 
@@ -111,7 +110,7 @@ pub fn wrap(url: &str, headers: Vec<(String, String)>, proxy: bool) -> String {
     wrap_ex(url, headers, proxy, false)
 }
 
-/// 注册进代理，**带 FLV 断流重连 + 时间戳改写**。虎牙这种短连接平台用这个。
+/// 注册进代理，**带 FLV 续流**。斗鱼 / 虎牙这种会断流的平台用这个。
 pub fn wrap_flv(url: &str, headers: Vec<(String, String)>, proxy: bool) -> String {
     wrap_ex(url, headers, proxy, true)
 }
@@ -128,8 +127,9 @@ pub fn wrap_flv(url: &str, headers: Vec<(String, String)>, proxy: bool) -> Strin
 // 「先是卡一下，然后继续播」，不会断掉。
 //
 // 之所以能接着播：斗鱼的 FLV tag 用的是**推流会话的绝对时间戳**，
-// 重新取流后时间轴是延续的，不用改写。只要剥掉新流的 FLV 文件头即可
-// （见下面 FlvState 的处理）。
+// 重新取流后时间轴是延续的，不用改写。新流回吐的重复 GOP 按时间轴丢掉，
+// 否则播放器会把已经播过的那一两秒**再播一遍**（就是「一卡一卡 + 重复」）。
+// 具体实现在 `flv_renew::relay`（抄的 DTV），别再自己写一套改写时间戳的。
 
 /// 续流所需的上下文：拿什么参数去重新解析
 #[derive(Clone, Debug)]
@@ -163,6 +163,8 @@ async fn resolve_fresh_url(quality: &str) -> Option<String> {
     let ctx = renew_ctx()?;
     let plays = match ctx.platform.as_str() {
         "douyu" => crate::platforms::douyu::play_urls(&ctx.room_id).await.ok()?,
+        // 虎牙的直链签名是一次性的，断流后必须重新解析，否则重连必 403
+        "huya" => crate::platforms::huya::play_urls(&ctx.room_id).await.ok()?,
         "bilibili" => {
             let n: i64 = ctx.room_id.parse().ok()?;
             crate::platforms::bilibili::play_urls(n).await.ok()?
@@ -218,106 +220,6 @@ pub async fn start() -> u16 {
     });
     println!("[proxy] listening on 127.0.0.1:{p}");
     p
-}
-
-/// FLV 直播流的转发状态。
-///
-/// 上游是短连接，重连后新流的**时间戳会从 0 重新开始**，而播放器已经播到几十秒，
-/// 于是它一直等一个「比当前大」的时间戳 —— 表现就是卡在「缓存中」。
-/// 这里把每条 tag 的时间戳统一加上一个偏移，让多次连接拼成一条连续的时间轴。
-struct FlvState {
-    buf: Vec<u8>,
-    header_skipped: bool,
-    /// true = 把文件头丢掉（重连时用）；false = 原样输出（第一条连接必须保留，
-    /// 否则播放器拿到的第一段不是 `FLV\x01` 开头，直接报 FormatUnsupported）
-    strip_header: bool,
-    first_ts: Option<i64>,
-    offset: i64,
-    last_out_ts: i64,
-}
-
-impl FlvState {
-    fn new() -> Self {
-        FlvState {
-            buf: Vec::new(),
-            header_skipped: false,
-            strip_header: false,
-            first_ts: None,
-            offset: 0,
-            last_out_ts: 0,
-        }
-    }
-
-    /// 每次（重）连上游时调用。strip_header=true 表示这次要把文件头剥掉。
-    fn begin(&mut self, strip_header: bool) {
-        self.buf.clear();
-        self.strip_header = strip_header;
-        self.header_skipped = false;
-        self.first_ts = None;
-    }
-
-    /// 喂一段原始字节，返回可以转发出去的字节（已改写时间戳、已剥文件头）
-    fn feed(&mut self, data: &[u8]) -> Vec<u8> {
-        self.buf.extend_from_slice(data);
-        let mut out: Vec<u8> = Vec::new();
-
-        // FLV 文件头 9 字节 + PreviousTagSize0 4 字节
-        if !self.header_skipped {
-            if self.buf.len() < 13 {
-                return out;
-            }
-            if self.strip_header {
-                // 重连：丢掉，避免播放器以为来了第二个文件
-                self.buf.drain(..13);
-            } else {
-                // 第一条连接：必须原样透传，否则 FormatUnsupported
-                out.extend_from_slice(&self.buf[..13]);
-                self.buf.drain(..13);
-            }
-            self.header_skipped = true;
-        }
-
-        let mut pos = 0usize;
-        while self.buf.len() - pos >= 15 {
-            let dsize = ((self.buf[pos + 1] as usize) << 16)
-                | ((self.buf[pos + 2] as usize) << 8)
-                | (self.buf[pos + 3] as usize);
-            let total = 11 + dsize + 4;
-            if self.buf.len() - pos < total {
-                break;
-            }
-            // 时间戳：低 24 位 + 高 8 位
-            let ts_lo = ((self.buf[pos + 4] as i64) << 16)
-                | ((self.buf[pos + 5] as i64) << 8)
-                | (self.buf[pos + 6] as i64);
-            let ts = ((self.buf[pos + 7] as i64) << 24) | ts_lo;
-
-            if self.first_ts.is_none() {
-                self.first_ts = Some(ts);
-                // 重连：把新流的起点接到「已经播到的位置」后面一点
-                if self.last_out_ts > 0 {
-                    self.offset = self.last_out_ts + 30 - ts;
-                }
-            }
-
-            let new_ts = ts + self.offset;
-            if new_ts > self.last_out_ts {
-                self.last_out_ts = new_ts;
-            }
-            self.buf[pos + 4] = ((new_ts >> 16) & 0xff) as u8;
-            self.buf[pos + 5] = ((new_ts >> 8) & 0xff) as u8;
-            self.buf[pos + 6] = (new_ts & 0xff) as u8;
-            self.buf[pos + 7] = ((new_ts >> 24) & 0xff) as u8;
-
-            pos += total;
-        }
-
-        if pos > 0 {
-            out.extend_from_slice(&self.buf[..pos]);
-            self.buf.drain(..pos);
-        }
-        out
-    }
 }
 
 /// 把 mpsc 接收端包成 Stream，用于「上游断开 → 重连 → 继续灌」的直播流
@@ -468,11 +370,10 @@ async fn handle(
     // 改了反而坏；上一版就是照虎牙那套改写把斗鱼改崩的）。
     // 参考：github.com/chen-zeong/DTV 的 src-tauri/src/flv_relay.rs
     //
-    // ⚠️ 这条路只给**真能续签**的平台（resolve_fresh_url 只认斗鱼/B站）。
-    // 虎牙以前也被放进来：上游一断就续不出新地址，重试 5 次后把流掐掉，
-    // 播放器报 UnrecoverableEarlyEof —— 就是「虎牙不定时 FLV 错误」。
+    // ⚠️ 这条路只给**能续签**的平台（resolve_fresh_url 认 斗鱼/B站/虎牙）。
+    // 别的平台进来只会空转 5 次然后被掐流（播放器报 UnrecoverableEarlyEof）。
     let can_renew = renew_ctx()
-        .map(|c| matches!(c.platform.as_str(), "douyu" | "bilibili"))
+        .map(|c| matches!(c.platform.as_str(), "douyu" | "bilibili" | "huya"))
         .unwrap_or(false);
     if is_flv && status.is_success() && e.flv_reconnect && can_renew {
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
@@ -496,78 +397,6 @@ async fn handle(
         return r;
     }
 
-    // 【旧的 FLV 重连路径】虎牙这种短连接平台用：重连后会**改写时间戳**，
-    // 把多次连接拼成一条连续时间轴。
-    // 注意：**不要给斗鱼用这条** —— 斗鱼是绝对时间戳，改写会直接搞坏。
-    if is_flv && status.is_success() && e.flv_reconnect {
-        let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(64);
-        let url = e.url.clone();
-        let headers = e.headers.clone();
-        let use_proxy = e.proxy;
-        tokio::spawn(async move {
-            let mut flv = FlvState::new();
-            let mut first = true;
-            let mut cur_url = url.clone();
-            loop {
-                // 首段之外，每次重连都重新解析一次地址 —— 旧地址可能已经过期
-                // （斗鱼 300 秒），拿旧地址重连只会立刻再次 EOF，然后永远卡住。
-                // 画质取续流上下文里的当前值，这样用户在界面上换画质也能跟上。
-                if !first {
-                    let q = renew_ctx().map(|c| c.quality).unwrap_or_default();
-                    if let Some(fresh) = resolve_fresh_url(&q).await {
-                        if fresh != cur_url {
-                            eprintln!("[proxy] 流地址已续签，用新地址重连");
-                            cur_url = fresh;
-                        }
-                    }
-                }
-                let client = if use_proxy {
-                    crate::net::relay_proxy()
-                } else {
-                    crate::net::relay()
-                };
-                let mut rb = client.get(&cur_url);
-                for (k, v) in &headers {
-                    rb = rb.header(k.as_str(), v.as_str());
-                }
-                flv.begin(!first);
-                first = false;
-                if let Ok(resp) = rb.send().await {
-                    let mut st = resp.bytes_stream();
-                    while let Some(chunk) = st.next().await {
-                        match chunk {
-                            Ok(b) => {
-                                let ready = flv.feed(&b);
-                                if !ready.is_empty()
-                                    && tx.send(Ok(bytes::Bytes::from(ready))).await.is_err()
-                                {
-                                    return; // 播放器那边已断开
-                                }
-                            }
-                            Err(_) => break,
-                        }
-                    }
-                }
-                if tx.is_closed() {
-                    return;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-            }
-        });
-
-        let mut r = Response::new(Body::from_stream(ChannelStream(rx)));
-        *r.status_mut() = status;
-        let ctv = if ct.is_empty() { "video/x-flv" } else { ct.as_str() };
-        r.headers_mut().insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_str(ctv).unwrap_or(HeaderValue::from_static("video/x-flv")),
-        );
-        r.headers_mut().insert(
-            header::ACCESS_CONTROL_ALLOW_ORIGIN,
-            HeaderValue::from_static("*"),
-        );
-        return r;
-    }
 
     let stream = resp
         .bytes_stream()

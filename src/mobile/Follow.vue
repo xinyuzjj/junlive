@@ -13,7 +13,7 @@
 import { computed, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import { avatarUrl, getRoom, type Room } from "../api";
-import { store, liveRank, type FollowItem } from "../store";
+import { store, followRank, type FollowItem } from "../store";
 
 const router = useRouter();
 
@@ -44,11 +44,11 @@ onMounted(refreshStatus);
 
 /**
  * 在线置顶：在播最前、未知中间、未开播最后。
- * 排序照搬 store 里现成的 liveRank（与 PC 版 src/views/Follow.vue 调用方式一致），
+ * 排序照搬 store 里的 followRank（置顶优先，再按开播状态；与 PC 版一致），
  * 不自己另写一套权重 —— 这是 Simple Live 在数据层 sort liveStatus 的同款做法。
  */
 const sorted = computed(() =>
-  [...store.follows].sort((a, b) => liveRank(a.live) - liveRank(b.live)),
+  [...store.follows].sort((a, b) => followRank(a) - followRank(b)),
 );
 
 /** 展示用头像地址（斗鱼相对路径的兜底在 avatarUrl 里） */

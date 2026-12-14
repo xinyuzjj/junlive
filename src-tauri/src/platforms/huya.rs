@@ -259,19 +259,37 @@ pub async fn search(keyword: &str, page: u32) -> Result<RoomList, String> {
     })
 }
 
-pub async fn room_detail(room_id: &str) -> Result<RoomDetail, String> {
+/// 拉一次 profileRoom（房间详情 + 播放地址都在里面）
+async fn profile_room(room_id: &str) -> Result<Value, String> {
     let c = net::direct();
-    let v: Value = c
-        .get(format!(
-            "https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid={room_id}"
-        ))
-        .header("Referer", referer(room_id))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
+    c.get(format!(
+        "https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid={room_id}"
+    ))
+    .header("Referer", referer(room_id))
+    .send()
+    .await
+    .map_err(|e| e.to_string())?
+    .json()
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// 取当前可用的播放地址（**给续流用**）。
+///
+/// 虎牙的 FLV 直链带 `wsSecret`/`seqid` 签名，同一条签名**不能反复建连**：
+/// 实测拿同一个地址连第二次直接被拒（403）或几秒就断。所以断流后必须重新
+/// 调一次 profileRoom + 重算 anti_code，而不是拿旧地址硬重连。
+pub async fn play_urls(room_id: &str) -> Result<Vec<PlayUrl>, String> {
+    let v = profile_room(room_id).await?;
+    let d = &v["data"];
+    if d.is_null() {
+        return Err("房间不存在".into());
+    }
+    extract_plays(d, room_id).ok_or_else(|| "没有解析到播放地址".to_string())
+}
+
+pub async fn room_detail(room_id: &str) -> Result<RoomDetail, String> {
+    let v: Value = profile_room(room_id).await?;
 
     let d = &v["data"];
     if d.is_null() {

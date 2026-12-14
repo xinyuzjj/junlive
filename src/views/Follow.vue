@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useRouter } from "vue-router";
-import { computed, onMounted } from "vue";
-import { store, liveRank } from "../store";
+import { computed, nextTick, onMounted, ref } from "vue";
+import { store, followRank } from "../store";
 import { avatarUrl, getRoom } from "../api";
 
 const router = useRouter();
@@ -37,7 +37,27 @@ async function refreshStatus() {
   await Promise.all(workers);
 }
 
-onMounted(refreshStatus);
+/**
+ * 滚动位置：从关注页进直播间、返回时 Follow 会被重建（router-view 的 :key），
+ * 不恢复就弹回顶部。位置存在 store.followPageScroll。
+ */
+const boxRef = ref<HTMLDivElement | null>(null);
+function onScroll(e: Event) {
+  store.followPageScroll = (e.target as HTMLElement).scrollTop;
+}
+onMounted(() => {
+  // 必须等**两帧**：onMounted 时外层布局还没量完，此刻 clientHeight 可能还是 0，
+  // 直接写 scrollTop 会被浏览器夹成 0（实测就是这样，返回后还是回到顶部）。
+  nextTick(() => {
+    // 再等一个宏任务：onMounted 那一刻外层布局还没量完，容器高度可能还是 0，
+    // 直接写 scrollTop 会被浏览器夹成 0（实测返回后仍停在顶部）。
+    // 用 setTimeout 而不是 requestAnimationFrame —— 页面在后台/无头时 rAF 会被停掉。
+    setTimeout(() => {
+      if (boxRef.value) boxRef.value.scrollTop = store.followPageScroll;
+    }, 0);
+  });
+  refreshStatus();
+});
 
 /** 展示用头像（关注时可能是空的，store 里会被实时刷新覆盖） */
 function showAvatar(f: { platform: string; avatar?: string }) {
@@ -49,9 +69,9 @@ function isOff(f: { live?: string }) {
   return f.live === "OFFLINE";
 }
 
-/** 在播最前、未知中间、未开播最后 */
+/** 置顶 → 在播 → 未知 → 未开播 */
 const sorted = computed(() =>
-  [...store.follows].sort((a, b) => liveRank(a.live) - liveRank(b.live)),
+  [...store.follows].sort((a, b) => followRank(a) - followRank(b)),
 );
 
 function open(platform: string, roomId: string) {
@@ -102,7 +122,7 @@ function importJson() {
 </script>
 
 <template>
-  <div class="follow">
+  <div ref="boxRef" class="follow" @scroll="onScroll">
     <div class="head">
       <div class="title">我的关注（{{ store.follows.length }}）</div>
       <div class="actions">
@@ -141,6 +161,14 @@ function importJson() {
         </div>
         <span v-if="isOff(f)" class="badge-off">未开播</span>
         <span v-else-if="f.replay" class="badge-replay">录播</span>
+        <button
+          class="pin"
+          :class="{ on: f.pinned }"
+          :title="f.pinned ? '取消置顶' : '置顶'"
+          @click.stop="store.togglePin(f.platform, f.room_id)"
+        >
+          📌
+        </button>
         <button class="del" @click.stop="store.toggleFollow({ platform: f.platform, room_id: f.room_id } as any)">
           ✕
         </button>
@@ -219,6 +247,21 @@ function importJson() {
   background: var(--warn);
   border-radius: 4px;
   padding: 2px 6px;
+}
+/* 置顶：平时淡着，已置顶的常亮 */
+.pin {
+  flex: none;
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.25;
+  transition: opacity 0.15s;
+}
+.pin:hover,
+.pin.on {
+  opacity: 0.9;
 }
 .avatar {
   width: 42px;

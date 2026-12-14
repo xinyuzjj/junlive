@@ -10,7 +10,7 @@ import {
   type Category,
   type Room,
 } from "../api";
-import { store, liveRank, type FollowItem } from "../store";
+import { store, followRank, type FollowItem } from "../store";
 
 const route = useRoute();
 const router = useRouter();
@@ -26,10 +26,28 @@ const avatarErr = ref<Record<string, boolean>>({});
 const favKey = (f: { platform: string; room_id: string }) =>
   `${f.platform}:${f.room_id}`;
 
-/** 在播最前、未知中间、未开播最后。sort 稳定，同档内保持原顺序 */
+/** 置顶 → 在播 → 未知 → 未开播。sort 稳定，同档内保持原顺序 */
 const sortedFollows = computed(() =>
-  [...store.follows].sort((a, b) => liveRank(a.live) - liveRank(b.live)),
+  [...store.follows].sort((a, b) => followRank(a) - followRank(b)),
 );
+
+/**
+ * 侧栏滚动位置：进直播间再返回时 Home 会被整个重建，
+ * 不恢复就弹回列表顶部。位置存在 store 里（见 store.homeSideScroll）。
+ */
+const sideListRef = ref<HTMLDivElement | null>(null);
+function restoreSideScroll() {
+  // 两帧后再写：onMounted 那一刻容器高度还没量出来，写进去会被夹成 0
+  nextTick(() => {
+    // 再等一个宏任务：容器高度此刻可能还是 0（见 Follow.vue 同名注释）
+    setTimeout(() => {
+      if (sideListRef.value) sideListRef.value.scrollTop = store.homeSideScroll;
+    }, 0);
+  });
+}
+function onSideScroll(e: Event) {
+  store.homeSideScroll = (e.target as HTMLElement).scrollTop;
+}
 
 /** 和 DTV 一样用并发 2，别把平台接口打爆 */
 const REFRESH_CONCURRENCY = 2;
@@ -316,6 +334,7 @@ function openFav(f: FollowItem) {
 onMounted(() => {
   init();
   loadFavStatus();
+  restoreSideScroll();
 });
 watch(() => [route.query.t, store.current], init);
 // 关注列表变了（新增/删除）就重新查一次在线状态
@@ -339,7 +358,7 @@ watch(() => store.follows.length, loadFavStatus);
           </button>
         </div>
       </div>
-      <div class="side-list">
+      <div ref="sideListRef" class="side-list" @scroll="onSideScroll">
         <div
           v-for="f in sortedFollows"
           :key="f.platform + f.room_id"
@@ -380,6 +399,15 @@ watch(() => store.follows.length, loadFavStatus);
                   : '状态未知'
             "
           ></span>
+          <!-- 置顶：置顶的主播不受开播状态影响，永远排最前 -->
+          <button
+            class="fav-pin"
+            :class="{ on: f.pinned }"
+            :title="f.pinned ? '取消置顶' : '置顶'"
+            @click.stop="store.togglePin(f.platform, f.room_id)"
+          >
+            📌
+          </button>
         </div>
         <div v-if="!store.follows.length" class="side-empty">
           还没有关注的主播<br />
@@ -648,6 +676,21 @@ watch(() => store.follows.length, loadFavStatus);
 .live-dot.unknown {
   background: var(--fg-mute);
   opacity: 0.4;
+}
+/* 置顶按钮：平时不占眼，鼠标移上去才浮出来；已置顶的常亮 */
+.fav-pin {
+  flex: none;
+  background: transparent;
+  border: none;
+  padding: 2px 2px 2px 4px;
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.fav:hover .fav-pin,
+.fav-pin.on {
+  opacity: 0.85;
 }
 .fav-avatar {
   width: 40px;
