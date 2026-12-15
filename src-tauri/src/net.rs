@@ -342,6 +342,17 @@ pub fn bili_cookie_header() -> String {
     get_bili_cookie().unwrap_or_default()
 }
 
+/// 登录用户 UID（从 Cookie 的 DedeUserID 取，匿名返回 0）。
+/// B站弹幕 WS 认证包里的 uid 必须是真实 UID —— 匿名 uid=0 会被服务器直接断线
+/// （2026-12 实测：uid 0 连接立即 EOF，改成 DedeUserID 后 code=0 认证通过）。
+pub fn bili_uid() -> u64 {
+    bili_cookie_header()
+        .split(';')
+        .filter_map(|kv| kv.trim().strip_prefix("DedeUserID="))
+        .find_map(|v| v.trim().parse().ok())
+        .unwrap_or(0)
+}
+
 // ---------------------------------------------------------------- B站 WBI 签名
 //
 // B站从 2023 年起对搜索、弹幕等接口强制要求 wbi 签名：

@@ -79,6 +79,18 @@ async function loadFavStatus() {
   await Promise.all(workers);
 }
 
+/** 侧栏「刷新」：手动重新拉一遍关注主播的在线状态 */
+const favRefreshing = ref(false);
+async function refreshFav() {
+  if (favRefreshing.value) return;
+  favRefreshing.value = true;
+  try {
+    await loadFavStatus();
+  } finally {
+    favRefreshing.value = false;
+  }
+}
+
 const categories = ref<Category[]>([]);
 const activeParent = ref("");
 const activeSub = ref("");
@@ -351,7 +363,15 @@ watch(() => store.follows.length, loadFavStatus);
           <span class="side-count">{{ store.follows.length }}</span>
           <button
             class="side-follow"
-            title="管理关注（删除 / 导入导出）"
+            :disabled="favRefreshing"
+            title="刷新在线状态"
+            @click="refreshFav"
+          >
+            {{ favRefreshing ? "…" : "↻" }}
+          </button>
+          <button
+            class="side-follow"
+            title="管理关注（置顶 / 删除 / 导入）"
             @click="router.push('/follow')"
           >
             关注
@@ -635,7 +655,7 @@ watch(() => store.follows.length, loadFavStatus);
   align-items: center;
   gap: 10px;
   padding: 9px 8px;
-  border-radius: 8px;
+  border-radius: 10px;
   cursor: pointer;
   transition: background 0.12s;
 }
@@ -878,7 +898,7 @@ watch(() => store.follows.length, loadFavStatus);
   flex: none;
 }
 .head-title {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--fg);
   overflow: hidden;
@@ -924,7 +944,7 @@ watch(() => store.follows.length, loadFavStatus);
   transition: transform 0.16s ease;
 }
 .card:hover {
-  transform: translateY(-2px);
+  transform: translateY(-3px);
 }
 .thumb {
   position: relative;
@@ -932,6 +952,7 @@ watch(() => store.follows.length, loadFavStatus);
   border-radius: 12px;
   overflow: hidden;
   background: #eef0f3;
+  box-shadow: var(--ring);
   transition: box-shadow 0.16s;
 }
 .card:hover .thumb {

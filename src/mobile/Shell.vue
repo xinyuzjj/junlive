@@ -121,36 +121,6 @@ onMounted(async () => {
         </button>
       </div>
 
-      <!-- 深色模式开关：不改 Settings.vue（PC 共用页），且主题切换高频，顶栏一键最顺手 -->
-      <button
-        class="m-dark"
-        :title="store.dark ? '切换浅色模式' : '切换深色模式'"
-        :aria-label="store.dark ? '切换浅色模式' : '切换深色模式'"
-        @click="store.toggleDark()"
-      >
-        <svg
-          v-if="store.dark"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-        >
-          <circle cx="12" cy="12" r="4.2" />
-          <path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6" />
-        </svg>
-        <svg
-          v-else
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M20.5 14.5A8.2 8.2 0 0 1 9.5 3.5a8.2 8.2 0 1 0 11 11z" />
-        </svg>
-      </button>
     </header>
 
     <main class="m-body">
@@ -277,29 +247,6 @@ onMounted(async () => {
 }
 .m-search-btn:active {
   color: var(--brand);
-}
-
-/* 深色开关：热区 44×44 */
-.m-dark {
-  flex-shrink: 0;
-  /* 和搜索框同高同圆角同底色，否则会像一块独立的白方块贴在右上角 */
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--border-2);
-  border-radius: 10px;
-  background: var(--bg);
-  color: var(--fg-dim);
-}
-.m-dark svg {
-  width: 20px;
-  height: 20px;
-}
-.m-dark:active {
-  background: var(--chip-hover);
 }
 
 .m-body {

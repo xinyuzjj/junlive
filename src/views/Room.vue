@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import {
+  getBilibiliCookie,
   getRoom,
   startDanmaku,
   stopDanmaku,
@@ -23,6 +24,7 @@ import {
   type ReplayDanmaku,
   type ReplayHighlight,
 } from "../api";
+import BiliLogin from "../components/BiliLogin.vue";
 import Player from "../components/Player.vue";
 import ReplayPlayer from "../components/ReplayPlayer.vue";
 
@@ -395,6 +397,25 @@ function fmtDur(s: string) {
   return v;
 }
 const danmuErr = ref("");
+
+/** B站登录态：画质菜单只在明确未登录（false）时显示「登录提高画质」 */
+const biliLogged = ref(false);
+const biliLoginOpen = ref(false);
+
+/** 扫码登录成功：重解析地址（拿原画）+ 重连弹幕（B站弹幕认证要带登录 uid） */
+async function onBiliLoggedIn() {
+  biliLoginOpen.value = false;
+  biliLogged.value = true;
+  await onRefresh();
+  try {
+    await startDanmaku(
+      props.platform,
+      detail.value?.room_id || decodeURIComponent(props.id),
+    );
+  } catch (e) {
+    danmuErr.value = String(e);
+  }
+}
 const listRef = ref<HTMLElement | null>(null);
 const stageRef = ref<HTMLElement | null>(null);
 const stage = ref({ w: 0, h: 0 });
@@ -435,6 +456,9 @@ onMounted(async () => {
   if (stageRef.value) ro.observe(stageRef.value);
 
   let rid = decodeURIComponent(props.id);
+  getBilibiliCookie()
+    .then((c) => (biliLogged.value = !!c))
+    .catch(() => {});
   avaErr.value = false;
   try {
     const d = await getRoom(props.platform, rid);
@@ -600,8 +624,10 @@ function toggleFollow() {
             :danmaku="msgs"
             :platform="props.platform"
             :room-id="detail?.room_id || props.id"
+            :bili-logged-in="biliLogged"
             @pick="pick"
             @refresh="onRefresh"
+            @bili-login="biliLoginOpen = true"
           />
 
           <!--
@@ -769,6 +795,8 @@ function toggleFollow() {
         </template>
       </aside>
     </div>
+
+    <BiliLogin v-if="biliLoginOpen" @done="onBiliLoggedIn" @close="biliLoginOpen = false" />
   </div>
 </template>
 
@@ -805,7 +833,7 @@ function toggleFollow() {
   width: 44px;
   height: 44px;
   flex: none;
-  border-radius: 8px;
+  border-radius: 10px;
   overflow: hidden;
   background: var(--chip);
   display: flex;

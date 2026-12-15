@@ -14,9 +14,12 @@
  *   5. 关于        —— 版本号 / 项目链接
  *   6. 软件更新    —— 检查 / 下载 / 重启生效
  */
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import QRCode from "qrcode";
 import { useRouter } from "vue-router";
 import {
+  bilibiliQrPoll,
+  bilibiliQrStart,
   getBilibiliCookie,
   getProxySetting,
   getYoutubeCookie,
@@ -51,6 +54,25 @@ import {
 } from "../dmSettings";
 
 const router = useRouter();
+
+/** SOOP 三种播放方式：标题 + 一句话取舍，渲染成卡片式单选 */
+const SOOP_OPTS = [
+  {
+    id: "native",
+    t: "自建流",
+    d: "画质四档可选（1080p / 720p / 540p / 360p），弹幕由本软件接入，界面完全可控。",
+  },
+  {
+    id: "embed",
+    t: "官方播放器",
+    d: "最干净 —— 铺满画面、没有官网导航和聊天区；但官方把画质调节删掉了，画质由官方自动决定。",
+  },
+  {
+    id: "official",
+    t: "官方完整播放页",
+    d: "画质菜单是官方的、能选到 1080p，代价是会带出 SOOP 整套网站界面。",
+  },
+] as const;
 
 /** 预览用的颜色（auto 模式平台各不同，给个中性示意） */
 const previewColor = computed(() => {
@@ -136,11 +158,64 @@ async function saveYt() {
 async function saveBili() {
   await setBilibiliCookie(biliCookie.value.trim() || null);
   biliCookie.value = (await getBilibiliCookie()) || "";
+  // 同时落一份到 localStorage：后端只存内存，重启后由 main.ts 推回去
+  localStorage.setItem("junlive.biliCookie", biliCookie.value);
   biliMsg.value = biliCookie.value
     ? "已保存，进入直播间会重连弹幕"
     : "已清空，恢复匿名访问";
   setTimeout(() => (biliMsg.value = ""), 3000);
 }
+
+/* ---------------- B站扫码登录 ---------------- */
+const biliQr = ref("");
+const biliQrKey = ref("");
+let biliTimer: number | undefined;
+
+async function startBiliQr() {
+  biliMsg.value = "";
+  stopBiliQr();
+  try {
+    const r = await bilibiliQrStart();
+    biliQrKey.value = r.key;
+    biliQr.value = await QRCode.toDataURL(r.url, { margin: 1, width: 200 });
+    biliMsg.value = "用 B站 App 扫一扫";
+    setTimeout(pollBili, 2000);
+  } catch (e) {
+    biliMsg.value = `获取二维码失败：${e}`;
+  }
+}
+
+async function pollBili() {
+  if (!biliQrKey.value) return;
+  try {
+    const r = await bilibiliQrPoll(biliQrKey.value);
+    if (r.code === 0 && r.cookie) {
+      biliQrKey.value = "";
+      biliQr.value = "";
+      biliCookie.value = r.cookie;
+      localStorage.setItem("junlive.biliCookie", r.cookie);
+      biliMsg.value = "登录成功，进直播间可看原画";
+      return;
+    }
+    if (r.code === 86038) {
+      stopBiliQr();
+      biliMsg.value = "二维码已过期，请重新点扫码登录";
+      return;
+    }
+    if (r.code === 86090) biliMsg.value = "已扫码，请在手机上确认";
+  } catch {
+    // 网络抖一下没关系，下一轮继续
+  }
+  biliTimer = window.setTimeout(pollBili, 2000);
+}
+
+function stopBiliQr() {
+  clearTimeout(biliTimer);
+  biliQrKey.value = "";
+  biliQr.value = "";
+}
+
+onUnmounted(() => clearTimeout(biliTimer));
 
 /* ---------------- 数据管理 ---------------- */
 const dataMsg = ref("");
@@ -155,11 +230,21 @@ function clearFollows() {
   setTimeout(() => (dataMsg.value = ""), 3000);
 }
 
+/** B站退出登录：清后端内存 + 清 localStorage（否则重启会被 main.ts 推回去） */
+async function logoutBili() {
+  await setBilibiliCookie(null);
+  biliCookie.value = "";
+  localStorage.removeItem("junlive.biliCookie");
+  biliMsg.value = "已退出 B站登录";
+  setTimeout(() => (biliMsg.value = ""), 3000);
+}
+
 async function clearCookies() {
   await setYoutubeCookie(null);
   await setBilibiliCookie(null);
   ytCookie.value = "";
   biliCookie.value = "";
+  localStorage.removeItem("junlive.biliCookie");
   dataMsg.value = "已清空 YouTube 和 B站 Cookie";
   setTimeout(() => (dataMsg.value = ""), 3000);
 }
@@ -189,7 +274,6 @@ async function clearCookies() {
       <div v-if="proxyMsg" class="ok">{{ proxyMsg }}</div>
     </section>
 
-    <!-- 2. 弹幕 -->
     <!-- 2. SOOP 播放方式 -->
     <section class="card">
       <div class="card-title">
@@ -199,23 +283,13 @@ async function clearCookies() {
         </span>
       </div>
       <p class="hint">
-        SOOP 官方没给一个「又干净、画质又能调」的选项，三种方式各有取舍，所以交给你选。<br />
-        <b>自建流</b>：画质四档可选（1080p / 720p / 540p / 360p），弹幕由本软件接入，界面完全可控。<br />
-        <b>官方播放器</b>：SOOP 的 embed 播放器，最干净 —— 铺满画面、没有官网导航和聊天区。
-        但官方把画质调节删掉了（模板里直接注释掉），画质由官方自动决定。<br />
-        <b>官方完整播放页</b>：画质菜单是官方的、能选到 1080p，代价是会带出 SOOP 整套网站界面。
+        SOOP 官方没给一个「又干净、画质又能调」的选项，三种方式各有取舍，所以交给你选。切换后重新进入 SOOP 房间生效。
       </p>
-      <div class="slider">
-        <label>
-          <span class="k">播放方式</span>
-          <span class="colwrap">
-            <select v-model="soopMode">
-              <option value="native">自建流（画质可调 + 弹幕）</option>
-              <option value="embed">官方播放器（最干净，画质官方定）</option>
-              <option value="official">官方完整播放页（画质可调，带官网界面）</option>
-            </select>
-            <span class="tip">切换后重新进入 SOOP 房间生效</span>
-          </span>
+      <div class="opts">
+        <label v-for="m in SOOP_OPTS" :key="m.id" class="opt" :class="{ on: soopMode === m.id }">
+          <input v-model="soopMode" type="radio" :value="m.id" />
+          <span class="opt-t">{{ m.t }}</span>
+          <span class="opt-d">{{ m.d }}</span>
         </label>
       </div>
     </section>
@@ -280,6 +354,51 @@ async function clearCookies() {
       <div v-if="dmMsg" class="ok">{{ dmMsg }}</div>
     </section>
 
+    <!-- 2.5 平台导航栏 -->
+    <section class="card">
+      <div class="card-title">平台导航栏</div>
+      <p class="hint">
+        关掉的平台不出现在顶部导航栏；上下箭头调整顺序（至少留一个）。
+      </p>
+      <div v-for="p in store.platforms" :key="p.id" class="plat-row">
+        <span class="plat-dot" :style="{ background: p.color }"></span>
+        <span class="plat-name">{{ p.name }}</span>
+        <button
+          :disabled="
+            store.navHidden.includes(p.id) ||
+            store.navPlatforms[0]?.id === p.id
+          "
+          title="上移"
+          @click="store.movePlatform(p.id, -1)"
+        >
+          ↑
+        </button>
+        <button
+          :disabled="
+            store.navHidden.includes(p.id) ||
+            store.navPlatforms[store.navPlatforms.length - 1]?.id === p.id
+          "
+          title="下移"
+          @click="store.movePlatform(p.id, 1)"
+        >
+          ↓
+        </button>
+        <label class="plat-show">
+          <input
+            type="checkbox"
+            :checked="!store.navHidden.includes(p.id)"
+            @change="
+              store.setPlatformHidden(
+                p.id,
+                !($event.target as HTMLInputElement).checked,
+              )
+            "
+          />
+          显示
+        </label>
+      </div>
+    </section>
+
     <!-- 3. 账号 Cookie -->
     <section class="card">
       <div class="card-title">账号 Cookie</div>
@@ -318,38 +437,21 @@ async function clearCookies() {
           </span>
         </div>
         <p class="hint">
-          弹幕接口 <code>getDanmuInfo</code> 有风控，匿名访问返回 <b>-352</b>
-          （表现是「正在连接弹幕…」但一条都不来）。至少要有 <code>buvid3</code>、<code>SESSDATA</code>。
+          不登录也能看弹幕（画质上限超清）；扫码登录后画质可到「原画」。Cookie 只保存在本机。
         </p>
         <div class="row">
           <input v-model="biliCookie" placeholder="粘贴 B站 Cookie（可留空）" />
           <button class="primary" @click="saveBili">保存</button>
         </div>
+        <div class="row" style="margin-top: 8px">
+          <button @click="startBiliQr">扫码登录（可看原画）</button>
+          <button v-if="biliCookie" class="danger" @click="logoutBili">退出登录</button>
+        </div>
+        <div v-if="biliQr" class="bili-qr">
+          <img :src="biliQr" alt="B站登录二维码" />
+          <span>用 B站手机客户端扫码</span>
+        </div>
         <div v-if="biliMsg" class="ok">{{ biliMsg }}</div>
-      </div>
-    </section>
-
-    <!-- 4. 数据管理 -->
-    <section class="card">
-      <div class="card-title">数据管理</div>
-      <p class="hint">清理本地保存的数据，不可撤销。</p>
-      <div class="row">
-        <button @click="clearFollows">
-          清空关注列表（{{ store.follows.length }}）
-        </button>
-        <button @click="clearCookies">清空全部 Cookie</button>
-      </div>
-      <div v-if="dataMsg" class="ok">{{ dataMsg }}</div>
-    </section>
-
-    <!-- 5. 关于 -->
-    <section class="card about">
-      <div>
-        <b>JunLive</b> v{{ appVersion }} · Tauri 2 + Vue 3 · 本地流代理 + 自建弹幕
-      </div>
-      <div class="dim">仅供个人学习交流，请遵守各平台的服务条款。</div>
-      <div class="row" style="margin-top: 10px">
-        <button @click="router.push('/about')">项目介绍 / GitHub</button>
       </div>
     </section>
 
@@ -416,6 +518,30 @@ async function clearCookies() {
         </div>
       </template>
     </section>
+    <!-- 4. 数据管理 -->
+    <section class="card">
+      <div class="card-title">数据管理</div>
+      <p class="hint">清理本地保存的数据，不可撤销。</p>
+      <div class="row">
+        <button class="danger" @click="clearFollows">
+          清空关注列表（{{ store.follows.length }}）
+        </button>
+        <button class="danger" @click="clearCookies">清空全部 Cookie</button>
+      </div>
+      <div v-if="dataMsg" class="ok">{{ dataMsg }}</div>
+    </section>
+
+    <!-- 5. 关于 -->
+    <section class="card about">
+      <div class="about-main">
+        <b>JunLive</b> v{{ appVersion }} · Tauri 2 + Vue 3 · 本地流代理 + 自建弹幕
+      </div>
+      <div class="dim">仅供个人学习交流，请遵守各平台的服务条款。</div>
+      <div class="row">
+        <button @click="router.push('/about')">项目介绍 / GitHub</button>
+      </div>
+    </section>
+
   </div>
 </template>
 
@@ -428,28 +554,42 @@ async function clearCookies() {
   margin: 0 auto;
 }
 h2 {
-  margin: 0 0 16px;
-  font-size: 17px;
+  margin: 0 0 18px;
+  font-size: 20px;
 }
 .card {
   background: var(--bg-2);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 14px 16px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  padding: 16px 18px;
   margin-bottom: 14px;
+  box-shadow: var(--shadow-sm), var(--ring);
 }
 .card-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  font-size: 15px;
   font-weight: 600;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
+}
+/* 标题前的品牌色小竖条：扫一眼就能分出是哪一组 */
+.card-title::before {
+  content: "";
+  width: 3px;
+  height: 15px;
+  border-radius: 2px;
+  background: var(--brand);
+  flex: none;
+}
+.card-title .chip {
+  margin-left: auto;
 }
 .chip {
-  font-size: 11px;
-  font-weight: 400;
-  padding: 1px 8px;
-  border-radius: 9px;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 2px 10px;
+  border-radius: 999px;
   background: var(--chip);
   color: var(--fg-dim);
 }
@@ -460,8 +600,13 @@ h2 {
 .hint {
   color: var(--fg-dim);
   font-size: 12.5px;
-  line-height: 1.7;
-  margin: 0 0 10px;
+  line-height: 1.75;
+  margin: 0 0 12px;
+  max-width: 78ch;
+}
+.hint b {
+  color: var(--fg-2);
+  font-weight: 600;
 }
 .row {
   display: flex;
@@ -517,20 +662,116 @@ h2 {
   transition: width 0.2s;
 }
 
+/* SOOP 三选一：卡片式单选，选项名和取舍写在一起 */
+.opts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+.opt {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 10px;
+  align-items: start;
+  padding: 12px 14px;
+  border: 1px solid var(--border-2);
+  border-radius: 12px;
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+.opt:hover {
+  border-color: var(--brand);
+}
+.opt.on {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+.opt input {
+  appearance: auto;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  padding: 0;
+  border: none;
+  background: none;
+  accent-color: var(--brand);
+}
+.opt-t {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.opt-d {
+  grid-column: 2;
+  margin-top: 4px;
+  color: var(--fg-dim);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 /* 弹幕 */
 .sw {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 10px;
   font-size: 13px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
   cursor: pointer;
+  user-select: none;
 }
+/* 开关：把原生 checkbox 画成拨杆（弹幕开关、平台显示共用） */
+.sw input,
+.plat-show input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--border-2);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.sw input::after,
+.plat-show input::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.15s;
+}
+.sw input:checked,
+.plat-show input:checked {
+  background: var(--brand);
+}
+.sw input:checked::after,
+.plat-show input:checked::after {
+  transform: translateX(14px);
+}
+/* 滑杆组：浅底内嵌成一块，每行一条分隔线 */
 .slider {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 2px 14px;
   transition: opacity 0.15s;
+}
+.slider label {
+  padding: 9px 0;
+}
+.slider label + label {
+  border-top: 1px solid var(--border);
 }
 .slider.dim {
   opacity: 0.4;
@@ -543,7 +784,7 @@ h2 {
   font-size: 12.5px;
 }
 .slider .k {
-  width: 68px;
+  width: 76px;
   color: var(--fg-2);
   flex: none;
 }
@@ -554,7 +795,9 @@ h2 {
 }
 .slider .v {
   width: 76px;
-  color: var(--fg-dim);
+  color: var(--fg-2);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
   flex: none;
 }
 /* 颜色：模式下拉 + 自定义色块 + 实时预览 */
@@ -619,16 +862,84 @@ h2 {
   margin-bottom: 6px;
 }
 
-/* 关于 */
-.about {
-  background: transparent;
-  border: none;
-  padding: 4px 2px;
+/* 平台导航栏设置 */
+.plat-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  transition: background 0.12s;
+}
+.plat-row:hover {
+  background: var(--bg);
+}
+.plat-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.plat-name {
+  flex: 1;
+  min-width: 0;
+}
+.plat-row button {
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  font-size: 12px;
+}
+.plat-show {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fg-2);
+  cursor: pointer;
+  user-select: none;
+}
+.bili-qr {
+  margin-top: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg);
   font-size: 12.5px;
+  color: var(--fg-2);
+}
+.bili-qr img {
+  width: 168px;
+  height: 168px;
+  background: #fff;
+  border-radius: 8px;
+  padding: 6px;
+}
+
+/* 数据管理：不可撤销的操作单独标红 */
+.danger {
+  color: var(--danger);
+}
+.danger:hover {
+  background: rgba(245, 63, 63, 0.1);
+  color: var(--danger);
+}
+
+/* 关于：页脚卡片 */
+.about {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
   color: var(--fg-2);
 }
 .about .dim {
   color: var(--fg-dim);
-  margin-top: 4px;
+  font-size: 12px;
+}
+.about .row {
+  margin-top: 6px;
 }
 </style>

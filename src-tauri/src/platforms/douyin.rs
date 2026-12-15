@@ -455,12 +455,7 @@ pub async fn room_detail(room_id: &str) -> Result<RoomDetail, String> {
             .unwrap_or("")
             .to_string(),
         area: String::new(),
-        online: fmt_num(
-            r0["stats"]["total_user"]
-                .as_i64()
-                .or_else(|| r0["user_count"].as_i64())
-                .unwrap_or(0),
-        ),
+        online: online_text(&r0),
         live,
         avatar: user["avatar_thumb"]["url_list"]
             .as_array()
@@ -562,12 +557,7 @@ fn parse_room(r: &Value) -> Room {
             .or_else(|| inner["cate_name"].as_str())
             .unwrap_or("")
             .to_string(),
-        online: fmt_num(
-            inner["stats"]["total_user"]
-                .as_i64()
-                .or_else(|| inner["user_count"].as_i64())
-                .unwrap_or(0),
-        ),
+        online: online_text(inner),
         live: true,
         avatar: inner["owner"]["avatar_thumb"]["url_list"]
             .as_array()
@@ -577,6 +567,35 @@ fn parse_room(r: &Value) -> Room {
             .to_string(),
         replay: false,
     }
+}
+
+/// 观看人数。
+///
+/// 抖音早就把 `stats.total_user` 拿掉了（实测 2026-12：回来的是
+/// `room_view_stats.display_value`=3179、`stats.total_user_str`="3131"、
+/// `stats.user_count_str`="58"），老字段是 null，读到就变 0。
+/// 优先取数值型 display_value，其次字符串字段，最后才回退老字段。
+fn online_text(r: &Value) -> String {
+    if let Some(n) = r["room_view_stats"]["display_value"].as_i64() {
+        return fmt_num(n);
+    }
+    for path in [
+        &r["stats"]["total_user_str"],
+        &r["stats"]["user_count_str"],
+        &r["user_count_str"],
+    ] {
+        if let Some(s) = path.as_str() {
+            if !s.is_empty() && s != "0" {
+                return s.to_string();
+            }
+        }
+    }
+    fmt_num(
+        r["stats"]["total_user"]
+            .as_i64()
+            .or_else(|| r["user_count"].as_i64())
+            .unwrap_or(0),
+    )
 }
 
 fn fmt_num(n: i64) -> String {

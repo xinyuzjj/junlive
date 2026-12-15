@@ -201,6 +201,19 @@ export const getBilibiliCookie = () => invoke<string | null>("get_bilibili_cooki
 export const setBilibiliCookie = (cookie: string | null) =>
   invoke<void>("set_bilibili_cookie", { cookie });
 
+/** B站扫码登录：拿二维码内容（url 给前端画二维码，key 用来轮询） */
+export const bilibiliQrStart = () =>
+  invoke<{ url: string; key: string }>("bilibili_qr_start");
+
+/**
+ * B站扫码登录轮询。code：0 成功（带 cookie）/ 86101 未扫码 /
+ * 86090 已扫码待确认 / 86038 二维码过期。
+ */
+export const bilibiliQrPoll = (qrcodeKey: string) =>
+  invoke<{ code: number; message?: string; cookie?: string }>("bilibili_qr_poll", {
+    qrcodeKey,
+  });
+
 export const startDanmaku = (platform: string, roomId: string) =>
   invoke<void>("start_danmaku", { platform, roomId });
 

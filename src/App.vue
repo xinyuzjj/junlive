@@ -104,8 +104,9 @@ onMounted(async () => {
   window.addEventListener("resize", syncViewport);
   try {
     store.platforms = await listPlatforms();
-    if (!store.platforms.some((p) => p.id === store.current)) {
-      store.setPlatform(store.platforms[0]?.id || "bilibili");
+    // 当前平台被隐藏了（设置里关掉）也当作「不存在」，落到第一个显示的平台
+    if (!store.navPlatforms.some((p) => p.id === store.current)) {
+      store.setPlatform(store.navPlatforms[0]?.id || "bilibili");
     }
     applyBrand();
   } catch (e) {
@@ -157,7 +158,7 @@ function switchPlatform(id: string) {
 
       <nav class="platforms">
         <button
-          v-for="p in store.platforms"
+          v-for="p in store.navPlatforms"
           :key="p.id"
           class="plat"
           :class="{ active: p.id === store.current }"
@@ -257,6 +258,9 @@ function switchPlatform(id: string) {
   padding: 0 8px 0 20px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
+  /* 顶栏抬一层，和下面的内容分开 */
+  box-shadow: 0 6px 18px rgba(17, 24, 39, 0.04);
+  z-index: 5;
   flex: none;
 }
 
@@ -337,8 +341,8 @@ function switchPlatform(id: string) {
   align-items: center;
   gap: 6px;
   flex: none;
-  height: 30px;
-  padding: 0 12px;
+  height: 32px;
+  padding: 0 13px;
   font-size: 13px;
   border-radius: 999px;
   background: var(--chip);

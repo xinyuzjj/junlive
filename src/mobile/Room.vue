@@ -27,6 +27,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router";
 import {
   avatarUrl,
+  getBilibiliCookie,
   getRoom,
   setStreamRenew,
   androidImmersive,
@@ -40,6 +41,7 @@ import {
 } from "../api";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import BiliLogin from "../components/BiliLogin.vue";
 import Player from "../components/Player.vue";
 import { isEmbedPlatform } from "../embed";
 import { store } from "../store";
@@ -66,7 +68,9 @@ const loading = ref(true);
 const error = ref("");
 const showMore = ref(false);
 const listRef = ref<HTMLElement | null>(null);
-/** 弹幕开关统一用 dmSettings.dmOn（与飞屏弹幕同源），底部操作条上的「弹」按钮控制它 */
+/** 画面弹幕开关：dmSettings.dmOn（与设置页同源），底部操作条的「弹」按钮控制它 */
+/** 评论区开关：只管下方评论列表，和画面弹幕互不影响（issue #3 反馈要求分开） */
+const listOn = ref(true);
 /** 播放器舞台：手势只挂在它上面，下方弹幕列表在另一层，滚动不受影响 */
 const stageRef = ref<HTMLElement | null>(null);
 /** 解析后的真实房间号（弹幕重试要用） */
@@ -494,6 +498,20 @@ function pick(p: PlayUrl) {
   if (detail.value) setStreamRenew(props.platform, detail.value.room_id, p.quality).catch(() => {});
 }
 
+/** B站登录态 + 扫码弹窗（画质菜单「登录提高画质」进来） */
+const biliLogged = ref(false);
+const biliLoginOpen = ref(false);
+async function onBiliLoggedIn() {
+  biliLoginOpen.value = false;
+  biliLogged.value = true;
+  await onRefresh();
+  try {
+    await startDanmaku(props.platform, rid.value);
+  } catch {
+    /* 弹幕面板自己会显示错误 */
+  }
+}
+
 async function onRefresh() {
   try {
     const d = await getRoom(props.platform, detail.value?.room_id || decodeURIComponent(props.id));
@@ -577,6 +595,9 @@ onMounted(async () => {
   window.addEventListener("resize", syncOrient);
   window.addEventListener("orientationchange", syncOrient);
   rid.value = decodeURIComponent(props.id);
+  getBilibiliCookie()
+    .then((c) => (biliLogged.value = !!c))
+    .catch(() => {});
   try {
     const d = await getRoom(props.platform, rid.value);
     detail.value = d;
@@ -685,8 +706,10 @@ onBeforeUnmount(() => {
         :danmaku="msgs"
         :platform="props.platform"
         :room-id="detail?.room_id || props.id"
+        :bili-logged-in="biliLogged"
         @pick="pick"
         @refresh="onRefresh"
+        @bili-login="biliLoginOpen = true"
       />
       <div v-if="loading" class="mr-veil">加载中…</div>
       <!--
@@ -726,6 +749,15 @@ onBeforeUnmount(() => {
             <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
           </svg>
         </button>
+        <button
+          v-show="ctrlOn"
+          class="mr-ov mr-ov-refresh"
+          aria-label="刷新"
+          title="刷新画面"
+          @click.stop="onRefresh"
+        >
+          ↻
+        </button>
       </template>
       <button
         v-else
@@ -733,6 +765,12 @@ onBeforeUnmount(() => {
         :class="{ gone: !ctrlOn }"
         @click.stop="toggleFull"
       >✕ 退出全屏</button>
+      <button
+        v-if="full"
+        class="mr-exit mr-exit-refresh"
+        :class="{ gone: !ctrlOn }"
+        @click.stop="onRefresh"
+      >↻ 刷新</button>
 
       <!-- 播放/暂停：隐藏了 Player 那套 18~31px 的桌面控制栏，播放控制由这两个 44px 浮层按钮接管 -->
       <button
@@ -779,8 +817,8 @@ onBeforeUnmount(() => {
 
       <!-- 弹幕列表：占满剩余高度，可滚动 -->
       <div ref="listRef" class="mr-dm" @scroll.passive="onDmScroll">
-        <template v-if="!dmOn">
-          <div class="mr-dm-empty">弹幕已关闭</div>
+        <template v-if="!listOn">
+          <div class="mr-dm-empty">评论区已关闭</div>
         </template>
         <template v-else>
           <div v-if="detail && !detail.live" class="mr-dm-empty">主播未开播，没有弹幕</div>
@@ -808,7 +846,8 @@ onBeforeUnmount(() => {
 
       <!-- 底部操作条：44px。左「弹幕开关」+ 中「说点什么…」+ 右「更多」 -->
       <div class="mr-acts">
-        <button class="mr-act mr-act-dm" :class="{ off: !dmOn }" aria-label="弹幕开关" @click="dmOn = !dmOn">弹</button>
+        <button class="mr-act mr-act-dm" :class="{ off: !dmOn }" aria-label="画面弹幕开关" title="画面弹幕" @click="dmOn = !dmOn">弹</button>
+        <button class="mr-act mr-act-dm" :class="{ off: !listOn }" aria-label="评论区开关" title="评论区" @click="listOn = !listOn">评</button>
         <button class="mr-act-input" @click="promptDm">说点什么…</button>
         <button class="mr-act mr-act-more" aria-label="更多" @click="showMore = true">更多</button>
       </div>
@@ -855,8 +894,12 @@ onBeforeUnmount(() => {
 
         <div class="mr-sheet-head">弹幕设置</div>
         <div class="mr-set-row">
-          <span class="mr-set-l">显示弹幕</span>
+          <span class="mr-set-l">画面弹幕</span>
           <input v-model="dmOn" type="checkbox" class="mr-switch" />
+        </div>
+        <div class="mr-set-row">
+          <span class="mr-set-l">评论区</span>
+          <input v-model="listOn" type="checkbox" class="mr-switch" />
         </div>
         <label class="mr-set-row">
           <span class="mr-set-l">字号 {{ dmSize }}</span>
@@ -916,6 +959,8 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </div>
+
+    <BiliLogin v-if="biliLoginOpen" @done="onBiliLoggedIn" @close="biliLoginOpen = false" />
   </div>
 </template>
 
@@ -1032,6 +1077,12 @@ onBeforeUnmount(() => {
 .mr-ov-r {
   top: calc(10px + env(safe-area-inset-top, 0));
   right: 10px;
+}
+/* 刷新：竖屏排在全屏按钮正下方 */
+.mr-ov-refresh {
+  top: calc(62px + env(safe-area-inset-top, 0));
+  right: 10px;
+  font-size: 20px;
 }
 .mr-ov-bl {
   left: 10px;
@@ -1179,6 +1230,12 @@ onBeforeUnmount(() => {
   font-size: 13px;
   transition: opacity 0.25s;
 }
+/* 全屏里的刷新：贴在退出按钮对面 */
+.mr-exit-refresh {
+  left: auto;
+  right: 12px;
+}
+
 .mr-exit.gone {
   opacity: 0;
   pointer-events: none;

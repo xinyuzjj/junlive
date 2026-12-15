@@ -1,16 +1,16 @@
 :root {
   /* 浅色主题（对齐斗鱼 PC 客户端） */
-  --bg: #f7f8fa;
+  --bg: #f3f4f7;
   --panel: #ffffff;
   --card: #ffffff;
-  --chip: #f4f5f7;
-  --chip-hover: #edeef0;
-  --border: #f0f0f0;
-  --border-2: #e5e6eb;
-  --fg: #1f2329;
-  --fg-2: #4e5969;
-  --fg-dim: #86909c;
-  --fg-mute: #c0c4cc;
+  --chip: #f3f4f7;
+  --chip-hover: #e7e9ef;
+  --border: #eceef2;
+  --border-2: #dfe2e9;
+  --fg: #1a1e26;
+  --fg-2: #4a5564;
+  --fg-dim: #737d8c;
+  --fg-mute: #a8afbb;
 
   /* 品牌色：跟随当前平台（App.vue 里动态设置） */
   --brand: #ff5d23;
@@ -26,8 +26,10 @@
   --bg-3: #f4f5f7;
   --bg-4: #edeef0;
   --danger: #f53f3f;
-  --shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.06);
+  --shadow: 0 12px 32px rgba(17, 24, 39, 0.1);
+  --shadow-sm: 0 2px 10px rgba(17, 24, 39, 0.06);
+  /* 卡片静止时的描边：没有它白卡片在白底上只能靠阴影撑出形状 */
+  --ring: 0 0 0 1px rgba(17, 24, 39, 0.05);
   color-scheme: light;
 }
 
@@ -51,14 +53,20 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+::selection {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
 button {
   font-family: inherit;
   font-size: 13px;
   color: var(--fg-2);
   background: var(--chip);
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 6px 14px;
+  font-weight: 500;
   cursor: pointer;
   transition: background 0.14s, color 0.14s, border-color 0.14s, transform 0.08s;
 }
@@ -73,6 +81,7 @@ button.primary {
   background: var(--brand);
   border-color: var(--brand);
   color: #fff;
+  box-shadow: 0 2px 10px var(--brand-soft);
 }
 button.primary:hover {
   filter: brightness(1.06);
@@ -125,13 +134,13 @@ select:focus {
   height: 10px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #dcdfe6;
+  background: #d5d9e0;
   border-radius: 5px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #c9cdd4;
+  background: #bcc2cc;
   background-clip: content-box;
 }
 ::-webkit-scrollbar-track {

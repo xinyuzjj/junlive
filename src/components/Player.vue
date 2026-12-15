@@ -28,6 +28,8 @@ const props = defineProps<{
   timedDanmaku?: { time: number; text: string; color: string; user: string }[];
   platform?: string;
   roomId?: string;
+  /** B站是否已登录：只有明确传 false 时，画质菜单里才出现「登录提高画质」 */
+  biliLoggedIn?: boolean;
 }>();
 const emit = defineEmits<{
   (e: "pick", p: PlayUrl): void;
@@ -44,6 +46,8 @@ const emit = defineEmits<{
   (e: "ended"): void;
   /** 飘出了一条历史弹幕（上层拿去填弹幕列表） */
   (e: "timed-dm", m: { time: number; text: string; color: string; user: string }): void;
+  /** 画质菜单里点了「登录提高画质」 */
+  (e: "bili-login"): void;
 }>();
 
 /**
@@ -520,6 +524,11 @@ function attach(p: PlayUrl | null) {
       props.platform === "douyu"
         ? { liveBufferLatencyMaxLatency: 12, liveBufferLatencyMinRemain: 6 }
         : { liveBufferLatencyMaxLatency: 3, liveBufferLatencyMinRemain: 1 };
+    // 虎牙关掉「追帧」：追帧本质是 seek 到最新位置，而虎牙 FLV 实测 36 秒
+    // 只有 1 个关键帧，seek 必然落在 GOP 中间，关键帧又可能被自动清理丢掉
+    // → 只剩声音、画面定格，一直到下一次缓冲加载才恢复（issue #3 反馈）。
+    // mpegts 的 autoCleanupSourceBuffer 对直播默认是开的，别指望它留着关键帧。
+    const flvChase = props.platform !== "huya";
 
     const player = mpegts.createPlayer(
       { type: "flv", isLive: true, url: p.proxy },
@@ -532,7 +541,7 @@ function attach(p: PlayUrl | null) {
         stashInitialSize: 384 * 1024,
         // 有界追帧：缓冲超过 maxLatency 才追，追到剩 minRemain 停。
         // 完全关掉的话延迟会无限累积（实测每次续流涨约 3 秒）。
-        liveBufferLatencyChasing: true,
+        liveBufferLatencyChasing: flvChase,
         ...flvLatency,
         lazyLoad: false,
       },
@@ -1059,6 +1068,17 @@ defineExpose({ reload, seek });
                 <span class="lf">{{ p.format.toUpperCase() }}</span>
               </button>
             </div>
+            <button
+              v-if="props.platform === 'bilibili' && props.biliLoggedIn === false"
+              class="lm-login"
+              title="B站登录后画质升到原画"
+              @click="
+                emit('bili-login');
+                showLines = false;
+              "
+            >
+              🔑 登录提高画质
+            </button>
           </div>
         </div>
 
@@ -1491,6 +1511,16 @@ video {
 .line-menu button.on {
   background: rgba(79, 140, 255, 0.3);
   color: #fff;
+}
+/* 画质菜单底部的「登录提高画质」：单独一条，和线路选项区分开 */
+.line-menu button.lm-login {
+  justify-content: center;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 0 0 6px 6px;
+  color: #ff9dbb;
+  font-weight: 600;
 }
 .lm-group + .lm-group {
   margin-top: 4px;

@@ -37,6 +37,18 @@ async function refreshStatus() {
   await Promise.all(workers);
 }
 
+/** 手动刷新（拉状态期间置灰，避免连点并发一堆请求） */
+const refreshing = ref(false);
+async function doRefresh() {
+  if (refreshing.value) return;
+  refreshing.value = true;
+  try {
+    await refreshStatus();
+  } finally {
+    refreshing.value = false;
+  }
+}
+
 /**
  * 滚动位置：从关注页进直播间、返回时 Follow 会被重建（router-view 的 :key），
  * 不恢复就弹回顶部。位置存在 store.followPageScroll。
@@ -46,8 +58,6 @@ function onScroll(e: Event) {
   store.followPageScroll = (e.target as HTMLElement).scrollTop;
 }
 onMounted(() => {
-  // 必须等**两帧**：onMounted 时外层布局还没量完，此刻 clientHeight 可能还是 0，
-  // 直接写 scrollTop 会被浏览器夹成 0（实测就是这样，返回后还是回到顶部）。
   nextTick(() => {
     // 再等一个宏任务：onMounted 那一刻外层布局还没量完，容器高度可能还是 0，
     // 直接写 scrollTop 会被浏览器夹成 0（实测返回后仍停在顶部）。
@@ -77,48 +87,6 @@ const sorted = computed(() =>
 function open(platform: string, roomId: string) {
   router.push(`/room/${platform}/${encodeURIComponent(roomId)}`);
 }
-
-function exportJson() {
-  const blob = new Blob([JSON.stringify(store.follows, null, 2)], {
-    type: "application/json",
-  });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "junlive-follows.json";
-  a.click();
-  URL.revokeObjectURL(a.href);
-}
-
-function importJson() {
-  const input = document.createElement("input");
-  input.type = "file";
-  input.accept = ".json";
-  input.onchange = async () => {
-    const f = input.files?.[0];
-    if (!f) return;
-    try {
-      const arr = JSON.parse(await f.text());
-      if (Array.isArray(arr)) {
-        for (const item of arr) {
-          if (!item?.platform || !item?.room_id) continue;
-          if (!store.isFollowed(item.platform, item.room_id)) {
-            store.follows.push({
-              platform: item.platform,
-              room_id: String(item.room_id),
-              streamer: item.streamer || "",
-              avatar: item.avatar || "",
-              added: item.added || Date.now(),
-            });
-          }
-        }
-        localStorage.setItem("junlive.follows", JSON.stringify(store.follows));
-      }
-    } catch (e) {
-      alert("导入失败：" + e);
-    }
-  };
-  input.click();
-}
 </script>
 
 <template>
@@ -126,8 +94,9 @@ function importJson() {
     <div class="head">
       <div class="title">我的关注（{{ store.follows.length }}）</div>
       <div class="actions">
-        <button @click="exportJson">导出 JSON</button>
-        <button @click="importJson">导入 JSON</button>
+        <button :disabled="refreshing" @click="doRefresh">
+          {{ refreshing ? "刷新中…" : "刷新" }}
+        </button>
       </div>
     </div>
 
@@ -181,7 +150,7 @@ function importJson() {
 .follow {
   height: 100%;
   overflow-y: auto;
-  padding: 16px;
+  padding: 20px 24px 32px;
 }
 .head {
   display: flex;
@@ -191,7 +160,7 @@ function importJson() {
 }
 .title {
   font-weight: 600;
-  font-size: 15px;
+  font-size: 17px;
 }
 .actions {
   display: flex;
@@ -204,7 +173,7 @@ function importJson() {
 }
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 12px;
 }
 .item {
@@ -212,13 +181,20 @@ function importJson() {
   align-items: center;
   gap: 10px;
   background: var(--bg-2);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 10px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  padding: 12px;
+  box-shadow: var(--shadow-sm), var(--ring);
+  transition:
+    transform 0.16s,
+    box-shadow 0.16s,
+    border-color 0.16s;
   cursor: pointer;
 }
 .item:hover {
   border-color: var(--accent);
+  box-shadow: var(--shadow);
+  transform: translateY(-2px);
 }
 /* 未开播：整条压暗 */
 .item.off {
@@ -256,12 +232,15 @@ function importJson() {
   padding: 2px 4px;
   font-size: 12px;
   line-height: 1;
-  opacity: 0.25;
-  transition: opacity 0.15s;
+  opacity: 0.4;
+  transition:
+    opacity 0.15s,
+    color 0.15s;
 }
 .pin:hover,
 .pin.on {
-  opacity: 0.9;
+  opacity: 0.95;
+  color: var(--brand);
 }
 .avatar {
   width: 42px;

@@ -147,6 +147,12 @@ const show = ref(false);
   border-radius: 4px;
   font-size: 12px;
   padding: 2px 4px;
+  /* 下拉列表是系统原生控件，不继承上面的样式：不指定就白底白字看不见 */
+  color-scheme: dark;
+}
+.dmset-menu .row select option {
+  background: #16181c;
+  color: #fff;
 }
 /* 颜色：模式下拉 + 自定义色块 */
 .dmset-menu .colwrap {

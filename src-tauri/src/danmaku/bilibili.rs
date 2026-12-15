@@ -64,7 +64,7 @@ pub(super) async fn run_bilibili(app: Option<AppHandle>, rid: u64, my: u64) -> R
     let (mut write, mut read) = ws.split();
 
     let auth = serde_json::json!({
-        "uid": 0, "roomid": rid, "protover": 3,
+        "uid": net::bili_uid(), "roomid": rid, "protover": 3,
         "platform": "web", "type": 2, "key": token
     })
     .to_string();
@@ -84,7 +84,14 @@ pub(super) async fn run_bilibili(app: Option<AppHandle>, rid: u64, my: u64) -> R
                 let data = match m {
                     Some(Ok(Message::Binary(b))) => b,
                     Some(Ok(_)) => continue,
-                    _ => break,
+                    // 以前这里静默 break：B站拒收认证包时连接立刻 EOF，界面一条弹幕都没有、
+                    // 也没有任何提示。现在把断开当成错误抛给前端显示。
+                    Some(Err(e)) => return Err(format!("弹幕连接中断: {e}")),
+                    None => {
+                        return Err(
+                            "弹幕服务器断开连接（重进直播间重试；仍不行就去设置里重新扫码登录）".into(),
+                        )
+                    }
                 };
                 for body in decode_packets(&data) {
                     handle_bili_body(&app, &body);

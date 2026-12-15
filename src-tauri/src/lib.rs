@@ -392,6 +392,78 @@ async fn set_bilibili_cookie(cookie: Option<String>) {
     net::set_bili_cookie(cookie);
 }
 
+/// B站扫码登录 · 第一步：拿二维码内容。
+///
+/// 返回 `{ url, key }`：`url` 交给前端画成二维码，`key` 留着轮询。
+/// 接口公开、不需要登录态（实测 2026-12 可用）。
+#[tauri::command]
+async fn bilibili_qr_start() -> Result<serde_json::Value, String> {
+    let v: serde_json::Value = net::direct()
+        .get("https://passport.bilibili.com/x/passport-login/web/qrcode/generate?source=main-fe-header")
+        .header("User-Agent", net::UA)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let key = v["data"]["qrcode_key"].as_str().unwrap_or("").to_string();
+    let url = v["data"]["url"].as_str().unwrap_or("").to_string();
+    if key.is_empty() || url.is_empty() {
+        return Err("没拿到二维码".into());
+    }
+    Ok(serde_json::json!({ "url": url, "key": key }))
+}
+
+/// B站扫码登录 · 第二步：轮询。
+///
+/// `data.code`：0 成功 / 86101 未扫码 / 86090 已扫码未确认 / 86038 二维码过期。
+/// 成功时 Cookie 在 **Set-Cookie 头**里（body 的 url 里也带了一份），
+/// 只留取流和弹幕要用的那几个，存进后端并回给前端保存。
+#[tauri::command]
+async fn bilibili_qr_poll(qrcode_key: String) -> Result<serde_json::Value, String> {
+    let resp = net::direct()
+        .get(format!(
+            "https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key={qrcode_key}&source=main-fe-header"
+        ))
+        .header("User-Agent", net::UA)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut jar: Vec<String> = Vec::new();
+    for v in resp.headers().get_all("set-cookie") {
+        if let Ok(s) = v.to_str() {
+            if let Some(kv) = s.split(';').next() {
+                jar.push(kv.trim().to_string());
+            }
+        }
+    }
+    let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let code = v["data"]["code"].as_i64().unwrap_or(-1);
+    if code == 0 {
+        let cookie = jar
+            .iter()
+            .filter(|c| {
+                matches!(
+                    c.split('=').next().unwrap_or(""),
+                    "SESSDATA" | "bili_jct" | "DedeUserID" | "buvid3"
+                )
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("; ");
+        if cookie.is_empty() {
+            return Err("登录成功但没拿到 Cookie，请重试".into());
+        }
+        net::set_bili_cookie(Some(cookie.clone()));
+        return Ok(serde_json::json!({ "code": 0, "cookie": cookie }));
+    }
+    Ok(serde_json::json!({
+        "code": code,
+        "message": v["data"]["message"].as_str().unwrap_or("")
+    }))
+}
+
 /// 打开一个 YouTube 登录窗口，登录成功后自动把 Cookie 抓下来存好。
 ///
 /// 背景：YouTube 对机房/代理 IP 会返回 `LOGIN_REQUIRED`（bot 墙），
@@ -542,6 +614,8 @@ pub fn run() {
             set_youtube_cookie,
             get_bilibili_cookie,
             set_bilibili_cookie,
+            bilibili_qr_start,
+            bilibili_qr_poll,
             start_danmaku,
             stop_danmaku
         ])

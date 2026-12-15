@@ -74,6 +74,19 @@ function loadTheme(): ThemeMode {
 }
 
 const FOLLOW_KEY = "junlive.follows";
+/** 平台导航栏偏好：隐藏哪些平台 + 自定义顺序（存平台 id 数组） */
+const NAV_PREF_KEY = "junlive.navPrefs";
+function loadNavPrefs(): { hidden: string[]; order: string[] } {
+  try {
+    const v = JSON.parse(localStorage.getItem(NAV_PREF_KEY) || "{}");
+    return {
+      hidden: Array.isArray(v.hidden) ? v.hidden.map(String) : [],
+      order: Array.isArray(v.order) ? v.order.map(String) : [],
+    };
+  } catch {
+    return { hidden: [], order: [] };
+  }
+}
 /**
  * 原始数据备份键 —— 只在「读失败」时写。
  *
@@ -145,6 +158,56 @@ export const store = reactive({
    * 状态放这里，重建后就能恢复。
    */
   catSel: {} as Record<string, { parent: string; sub: string; subsub?: string }>,
+
+  /** 平台导航栏偏好（持久化，键 junlive.navPrefs） */
+  navHidden: loadNavPrefs().hidden,
+  navOrder: loadNavPrefs().order,
+
+  /** 导航栏实际显示的平台：隐藏的剔掉，按自定义顺序排（没排过的按原顺序兜底） */
+  get navPlatforms(): PlatformInfo[] {
+    const rank = (id: string) => {
+      const i = this.navOrder.indexOf(id);
+      return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+    };
+    return this.platforms
+      .filter((p) => !this.navHidden.includes(p.id))
+      .map((p, i) => ({ p, i }))
+      .sort((a, b) => rank(a.p.id) - rank(b.p.id) || a.i - b.i)
+      .map((x) => x.p);
+  },
+
+  saveNavPrefs() {
+    localStorage.setItem(
+      NAV_PREF_KEY,
+      JSON.stringify({ hidden: this.navHidden, order: this.navOrder }),
+    );
+  },
+
+  setPlatformHidden(id: string, hidden: boolean) {
+    // 不能把最后一个显示中的平台也关掉，否则导航栏空掉
+    if (hidden && this.navPlatforms.every((p) => p.id === id)) return;
+    this.navHidden = hidden
+      ? [...new Set([...this.navHidden, id])]
+      : this.navHidden.filter((x) => x !== id);
+    this.saveNavPrefs();
+    // 把当前平台藏起来时，落到第一个还显示的平台，否则导航栏没有选中项
+    if (hidden && this.current === id) {
+      const next = this.navPlatforms[0];
+      if (next) this.setPlatform(next.id);
+    }
+  },
+
+  /** 在导航栏里把某个平台上移/下移一格（-1 上移，+1 下移） */
+  movePlatform(id: string, dir: -1 | 1) {
+    // 先把当前显示顺序固化成数组，再交换相邻两项
+    const ids = this.navPlatforms.map((p) => p.id);
+    const i = ids.indexOf(id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    this.navOrder = ids;
+    this.saveNavPrefs();
+  },
 
   /**
    * 关注列表的滚动位置（首页侧栏 / 关注页各一份，单位像素）。

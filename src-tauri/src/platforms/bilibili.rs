@@ -222,15 +222,36 @@ pub async fn play_urls(rid: i64) -> Result<Vec<PlayUrl>, String> {
     let url = format!(
         "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?room_id={rid}&protocol=0,1&format=0,1,2&codec=0,1&qn=10000&platform=web&ptype=8&dolby=5&panorama=1"
     );
-    let v: Value = c
-        .get(&url)
-        .header("Referer", REFERER)
+    // 带上登录 Cookie（设置页扫码/粘贴来的）：匿名只能拿到 720P 级，
+    // 登录后 qn=10000 才会真的给原画。
+    let cookie = net::bili_cookie_header();
+    let mut rb = c.get(&url).header("Referer", REFERER);
+    if !cookie.is_empty() {
+        rb = rb.header("Cookie", &cookie);
+    }
+    let v: Value = rb
         .send()
         .await
         .map_err(|e| e.to_string())?
         .json()
         .await
         .map_err(|e| e.to_string())?;
+
+    // qn → 中文档位名（原画 / 蓝光 / 超清 …），接口自带，拿来当画质按钮文字
+    let qn_desc: std::collections::HashMap<i64, String> = v["data"]["playurl_info"]["playurl"]
+        ["g_qn_desc"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| {
+                    Some((
+                        x["qn"].as_i64()?,
+                        x["desc"].as_str().unwrap_or("").to_string(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
 
     // (是否 HLS, 编码优先级, 播放地址)
     let mut raw: Vec<(u8, u8, PlayUrl)> = Vec::new();
@@ -275,10 +296,20 @@ pub async fn play_urls(rid: i64) -> Result<Vec<PlayUrl>, String> {
                         "av1" => 3,
                         _ => 1,
                     };
+                    // 例：「原画 · FLV」「原画 · HLS(ts) · HEVC」。以前打成 "FLV · flv"，
+                    // 登录后拿到了原画也看不出来。
+                    let qn = cd["current_qn"].as_i64().unwrap_or(0);
+                    let desc = qn_desc.get(&qn).cloned().unwrap_or_else(|| {
+                        if is_hls { "HLS".into() } else { "FLV".into() }
+                    });
                     let q = format!(
                         "{} · {}{}",
-                        if is_hls { "HLS" } else { "FLV" },
-                        fname,
+                        desc,
+                        if is_hls {
+                            format!("HLS({fname})")
+                        } else {
+                            "FLV".into()
+                        },
                         if codec_name.is_empty() || codec_name == "avc" {
                             String::new()
                         } else {

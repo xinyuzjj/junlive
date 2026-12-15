@@ -310,10 +310,11 @@ h1 {
 
 .card {
   background: var(--bg-2);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 14px 16px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  padding: 16px 18px;
   margin-bottom: 14px;
+  box-shadow: var(--shadow-sm), var(--ring);
 }
 .card-title {
   font-weight: 600;

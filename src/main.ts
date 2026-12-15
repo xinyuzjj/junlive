@@ -2,6 +2,7 @@ import { createApp, watch } from "vue";
 import App from "./App.vue";
 import router from "./router";
 import { store, systemPrefersDark } from "./store";
+import { setBilibiliCookie } from "./api";
 import "./style.css";
 
 /**
@@ -125,5 +126,9 @@ applyTheme();
 // 用 watch 而非让 store 自己操作 DOM，是为了保持 store 与渲染环境解耦。
 watch(() => store.theme, applyTheme);
 watch(systemPrefersDark, applyTheme);
+
+// B站 Cookie 后端只存内存，重启即失；这里把上次登录/粘贴的推回去。
+const savedBili = localStorage.getItem("junlive.biliCookie");
+if (savedBili) setBilibiliCookie(savedBili).catch(() => {});
 
 createApp(App).use(router).mount("#app");
