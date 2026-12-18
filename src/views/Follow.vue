@@ -3,8 +3,33 @@ import { useRouter } from "vue-router";
 import { computed, nextTick, onMounted, ref } from "vue";
 import { store, followRank } from "../store";
 import { avatarUrl, getRoom } from "../api";
+import { exportFollowsFile, importFollowsFile, importMessage } from "../followIO";
 
 const router = useRouter();
+
+/** 导入/导出的结果提示（几秒后自动消失） */
+const ioMsg = ref("");
+let ioMsgTimer = 0;
+function showIoMsg(text: string) {
+  ioMsg.value = text;
+  window.clearTimeout(ioMsgTimer);
+  ioMsgTimer = window.setTimeout(() => (ioMsg.value = ""), 4000);
+}
+async function doExport() {
+  const r = await exportFollowsFile();
+  if (!r.ok) {
+    if (r.error) showIoMsg(`导出失败：${r.error}`);
+    return; // 取消就不提示
+  }
+  showIoMsg(
+    r.count
+      ? `已导出 ${r.count} 个关注${r.path ? `到 ${r.path}` : "到 JSON 文件"}`
+      : "关注列表是空的，已导出空文件",
+  );
+}
+function doImport() {
+  importFollowsFile((r) => showIoMsg(importMessage(r)));
+}
 
 /**
  * 关注列表状态。
@@ -97,8 +122,11 @@ function open(platform: string, roomId: string) {
         <button :disabled="refreshing" @click="doRefresh">
           {{ refreshing ? "刷新中…" : "刷新" }}
         </button>
+        <button @click="doExport">导出</button>
+        <button @click="doImport">导入</button>
       </div>
     </div>
+    <div v-if="ioMsg" class="iomsg">{{ ioMsg }}</div>
 
     <div v-if="!store.follows.length" class="empty">
       还没有关注任何主播 —— 在播放页点「☆ 关注」即可添加
@@ -165,6 +193,11 @@ function open(platform: string, roomId: string) {
 .actions {
   display: flex;
   gap: 8px;
+}
+.iomsg {
+  margin: -8px 0 12px;
+  font-size: 12px;
+  color: var(--fg-dim);
 }
 .empty {
   color: var(--fg-dim);

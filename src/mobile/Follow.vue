@@ -10,10 +10,11 @@
  * 数据层完全复用 store：关注记录、在线状态、导出/导入逻辑都和 PC 版同源，
  * 所以两端数据天然一致。
  */
-import { computed, onMounted } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { avatarUrl, getRoom, type Room } from "../api";
 import { store, followRank, type FollowItem } from "../store";
+import { exportFollowsFile, importFollowsFile, importMessage } from "../followIO";
 
 const router = useRouter();
 
@@ -108,51 +109,28 @@ function confirmRemove(f: FollowItem) {
 }
 
 /* ---------------- 导出 / 导入 ---------------- */
-/**
- * 导出/导入直接照抄 PC 版 src/views/Follow.vue 的调用方式 ——
- * 这两段逻辑没有抽成 store 方法，所以两端各自实现一份，
- * 但用同一个 localStorage 键（junlive.follows），格式天然互通。
- */
-function exportJson() {
-  const blob = new Blob([JSON.stringify(store.follows, null, 2)], {
-    type: "application/json",
-  });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "junlive-follows.json";
-  a.click();
-  URL.revokeObjectURL(a.href);
+/** 和 PC 版共用 src/followIO.ts，格式/校验/提示都只有一份实现 */
+const ioMsg = ref("");
+let ioMsgTimer = 0;
+function showIoMsg(text: string) {
+  ioMsg.value = text;
+  window.clearTimeout(ioMsgTimer);
+  ioMsgTimer = window.setTimeout(() => (ioMsg.value = ""), 4000);
 }
-
+async function exportJson() {
+  const r = await exportFollowsFile();
+  if (!r.ok) {
+    if (r.error) showIoMsg(`导出失败：${r.error}`);
+    return;
+  }
+  showIoMsg(
+    r.count
+      ? `已导出 ${r.count} 个关注${r.path ? `到 ${r.path}` : "到 JSON 文件"}`
+      : "关注列表是空的，已导出空文件",
+  );
+}
 function importJson() {
-  const input = document.createElement("input");
-  input.type = "file";
-  input.accept = ".json";
-  input.onchange = async () => {
-    const f = input.files?.[0];
-    if (!f) return;
-    try {
-      const arr = JSON.parse(await f.text());
-      if (Array.isArray(arr)) {
-        for (const item of arr) {
-          if (!item?.platform || !item?.room_id) continue;
-          if (!store.isFollowed(item.platform, item.room_id)) {
-            store.follows.push({
-              platform: item.platform,
-              room_id: String(item.room_id),
-              streamer: item.streamer || "",
-              avatar: item.avatar || "",
-              added: item.added || Date.now(),
-            });
-          }
-        }
-        localStorage.setItem("junlive.follows", JSON.stringify(store.follows));
-      }
-    } catch (e) {
-      alert("导入失败：" + e);
-    }
-  };
-  input.click();
+  importFollowsFile((r) => showIoMsg(importMessage(r)));
 }
 </script>
 
@@ -168,6 +146,7 @@ function importJson() {
         <button @click="importJson">导入</button>
       </div>
     </div>
+    <div v-if="ioMsg" class="mf-iomsg">{{ ioMsg }}</div>
 
     <!-- 空状态：居中提示，引导去播放页点 ☆ -->
     <div v-if="!store.follows.length" class="mf-empty">
@@ -280,6 +259,11 @@ function importJson() {
   padding: 0 14px;
   font-size: 13px;
   border-radius: 999px;
+}
+.mf-iomsg {
+  font-size: 12px;
+  color: var(--fg-dim);
+  padding: 8px 16px 0;
 }
 
 .mf-empty {

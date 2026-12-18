@@ -386,6 +386,13 @@ export async function androidOrientation(
   return invoke<{ applied: boolean; detail: string }>("android_orientation", { orientation });
 }
 
+/** 桌面端：关闭/最小化窗口时缩到系统托盘（安卓/移动端为空操作） */
+export const setTrayMode = (enabled: boolean) => invoke<void>("set_tray_mode", { enabled });
+
+/** 关闭弹窗的选择结果：tray=缩托盘，quit=直接退出 */
+export const closeAction = (action: "tray" | "quit") =>
+  invoke<void>("close_action", { action });
+
 /**
  * 这个平台要不要走代理。
  *

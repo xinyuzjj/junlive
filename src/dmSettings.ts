@@ -16,8 +16,10 @@ export const dmSize = ref(Number(localStorage.getItem("dm_size") || 20));
 export const dmSpeed = ref(Number(localStorage.getItem("dm_speed") || 9));
 /** 显示区域：弹幕只占画面上方这一部分 */
 export const dmArea = ref(Number(localStorage.getItem("dm_area") || 0.5));
-/** 屏蔽词，逗号分隔 */
-export const dmBlock = ref(localStorage.getItem("dm_block") || "");
+/** 屏蔽规则：一条一个，存 localStorage 的 dm_block（换行分隔）；关键词或 /正则/i */
+export const dmRules = ref<string[]>(loadRuleList());
+/** 屏蔽总开关：临时关掉屏蔽不用清空词表 */
+export const dmBlockOn = ref(localStorage.getItem("dm_block_on") !== "0");
 /**
  * 弹幕颜色模式：
  *   auto   跟随平台（平台带什么色用什么色，默认）
@@ -29,26 +31,131 @@ export const dmColorMode = ref(localStorage.getItem("dm_color_mode") || "auto");
 export const dmCustom = ref(localStorage.getItem("dm_custom") || "#ffd400");
 
 watch(
-  [dmOn, dmOpacity, dmSize, dmSpeed, dmArea, dmBlock, dmColorMode, dmCustom],
+  [dmOn, dmOpacity, dmSize, dmSpeed, dmArea, dmRules, dmBlockOn, dmColorMode, dmCustom],
   () => {
     localStorage.setItem("dm_on", dmOn.value ? "1" : "0");
     localStorage.setItem("dm_opacity", String(dmOpacity.value));
     localStorage.setItem("dm_size", String(dmSize.value));
     localStorage.setItem("dm_speed", String(dmSpeed.value));
     localStorage.setItem("dm_area", String(dmArea.value));
-    localStorage.setItem("dm_block", dmBlock.value);
+    localStorage.setItem("dm_block", dmRules.value.join("\n"));
+    localStorage.setItem("dm_block_on", dmBlockOn.value ? "1" : "0");
     localStorage.setItem("dm_color_mode", dmColorMode.value);
     localStorage.setItem("dm_custom", dmCustom.value);
   },
 );
 
+/**
+ * 把屏蔽词输入编译成规则表（改词表才重建，弹幕高频路径不重复解析/编译）。
+ * 分隔符：英文/中文逗号或换行；空格不算分隔（词里可能有空格）。
+ *   /pattern/   正则（引号内的逗号不切分，如 /^哈{3,}$/）
+ *   /pattern/i  忽略大小写正则（编译失败只跳过这一条，不影响其它规则）
+ *   其余        纯子串匹配
+ */
+/**
+ * 把旧版存的那串文本拆成规则数组。
+ * 兼容旧格式：逗号/换行分隔；`/正则/` 里的逗号不切（如 /^哈{3,}$/）。
+ */
+function splitRawRules(v: string): string[] {
+  const out: string[] = [];
+  let buf = "";
+  const flush = () => {
+    const k = buf.trim();
+    buf = "";
+    if (k) out.push(k);
+  };
+  let i = 0;
+  while (i < v.length) {
+    const ch = v[i];
+    if (ch === "/" && !buf.trim()) {
+      let j = i + 1;
+      while (j < v.length) {
+        if (v[j] === "\\" && j + 1 < v.length) {
+          j += 2;
+          continue;
+        }
+        if (v[j] === "/") break;
+        j++;
+      }
+      if (j < v.length && j > i + 1) {
+        let k = j + 1;
+        while (k < v.length && /[a-z]/.test(v[k])) k++;
+        out.push(v.slice(i, k));
+        buf = "";
+        i = k;
+        continue;
+      }
+    }
+    if (ch === "," || ch === "，" || ch === "\n") {
+      flush();
+      i++;
+      continue;
+    }
+    buf += ch;
+    i++;
+  }
+  flush();
+  return out;
+}
+
+function loadRuleList(): string[] {
+  return splitRawRules(localStorage.getItem("dm_block") || "");
+}
+
+/** 加一条屏蔽规则（去重、去空白） */
+export function addBlockRule(raw: string) {
+  const t = raw.trim();
+  if (!t || dmRules.value.includes(t)) return;
+  dmRules.value = [...dmRules.value, t];
+}
+
+/** 删一条屏蔽规则 */
+export function removeBlockRule(raw: string) {
+  dmRules.value = dmRules.value.filter((r) => r !== raw);
+}
+
+export function clearBlockRules() {
+  dmRules.value = [];
+}
+
+/** 这条规则是不是写坏的正则（界面标红用） */
+export function isInvalidRule(raw: string): boolean {
+  const m = /^\/(.+)\/([a-z]*)$/.exec(raw);
+  if (!m) return false;
+  try {
+    new RegExp(m[1], m[2]);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+type BlockRule = string | RegExp;
+
+/** 单条规则编译成匹配器：`/.../` 是正则（写错则 null），其余是子串 */
+function compileRule(raw: string): BlockRule | null {
+  const m = /^\/(.+)\/([a-z]*)$/.exec(raw);
+  if (!m) return raw;
+  try {
+    return new RegExp(m[1], m[2].includes("i") ? "i" : "");
+  } catch {
+    return null; // 写错的正则跳过，不拖垮其它规则
+  }
+}
+
+let compiled: BlockRule[] = [];
+watch(
+  dmRules,
+  (list) => {
+    compiled = list.map(compileRule).filter((r): r is BlockRule => r !== null);
+  },
+  { immediate: true, flush: "sync" },
+);
+
 /** 命中屏蔽词就不显示 */
 export function isBlocked(text: string) {
-  const kws = dmBlock.value
-    .split(/[,，\s]+/)
-    .map((k) => k.trim())
-    .filter(Boolean);
-  return kws.some((k) => text.includes(k));
+  if (!dmBlockOn.value) return false;
+  return compiled.some((r) => (typeof r === "string" ? text.includes(r) : r.test(text)));
 }
 
 /**

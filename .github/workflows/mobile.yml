@@ -129,7 +129,45 @@ jobs:
       - name: 生成 Android 工程
         run: npx tauri android init --ci --skip-targets-install
 
-      - name: 构建 APK（debug，免签名）
+      # 每个版本用同一套签名（src-tauri/android-signing/junlive.p12，公开的专用证书），
+      # 否则每次 CI 的 debug 临时签名都不同，用户会「安装失败，已安装了签名冲突的应用」。
+      # tauri init 每次都会重置 gen/android，所以签名配置只能在生成之后注入。
+      - name: 注入固定签名（可覆盖升级安装）
+        env:
+          JUNLIVE_KEYSTORE: ${{ github.workspace }}/src-tauri/android-signing/junlive.p12
+          JUNLIVE_STORE_PASSWORD: junlive2026
+          JUNLIVE_KEY_ALIAS: junlive
+          JUNLIVE_KEY_PASSWORD: junlive2026
+        run: |
+          python3 - <<'PY'
+          p = "src-tauri/gen/android/app/build.gradle.kts"
+          s = open(p, encoding="utf-8").read()
+          needle = "android {\n"
+          assert needle in s, "build.gradle.kts 结构变了，找不到 android {"
+          signing = '''android {
+              signingConfigs {
+                  create("junlive") {
+                      storeFile = file(System.getenv("JUNLIVE_KEYSTORE") ?: "../../../android-signing/junlive.p12")
+                      storeType = "PKCS12"
+                      storePassword = System.getenv("JUNLIVE_STORE_PASSWORD") ?: "junlive2026"
+                      keyAlias = System.getenv("JUNLIVE_KEY_ALIAS") ?: "junlive"
+                      keyPassword = System.getenv("JUNLIVE_KEY_PASSWORD") ?: "junlive2026"
+                  }
+              }
+          '''
+          s = s.replace(needle, signing, 1)
+          dbg = 'getByName("debug") {\n'
+          assert dbg in s, "build.gradle.kts 里找不到 debug buildType"
+          s = s.replace(dbg, dbg + '            signingConfig = signingConfigs.getByName("junlive")\n', 1)
+          rel = 'getByName("release") {\n'
+          if rel in s:
+              s = s.replace(rel, rel + '            signingConfig = signingConfigs.getByName("junlive")\n', 1)
+          open(p, "w", encoding="utf-8").write(s)
+          print("已注入固定签名配置")
+          PY
+          grep -n "signingConfig\|storeFile" src-tauri/gen/android/app/build.gradle.kts
+
+      - name: 构建 APK（debug，固定签名）
         run: npx tauri android build --apk --debug --target aarch64
 
       - name: 上传 APK

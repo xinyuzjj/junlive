@@ -49,14 +49,16 @@ import { soopMode } from "../soopMode";
 import {
   DM_COLOR_MODES,
   dmArea,
-  dmBlock,
   dmColorMode,
   dmCustom,
   dmOn,
   dmOpacity,
   dmSize,
   dmSpeed,
+  isBlocked,
+  addBlockRule,
 } from "../dmSettings";
+import DmBlockEditor from "../components/DmBlockEditor.vue";
 
 const props = defineProps<{ platform: string; id: string }>();
 const router = useRouter();
@@ -64,6 +66,8 @@ const router = useRouter();
 const detail = ref<RoomDetail | null>(null);
 const current = ref<PlayUrl | null>(null);
 const msgs = ref<DanmakuMsg[]>([]);
+/** 评论区列表：跟画面飞屏一样过一遍屏蔽词 */
+const shownMsgs = computed(() => msgs.value.filter((m) => !isBlocked(m.text)));
 const loading = ref(true);
 const error = ref("");
 const showMore = ref(false);
@@ -438,6 +442,20 @@ function onDmScroll() {
 function toBottom() {
   dmManual.value = false;
   scrollBottom();
+}
+
+/** 长按某条弹幕 → 确认后把它加进屏蔽词（手机上不好去设置页打字） */
+let pressTimer = 0;
+function dmRelease() {
+  window.clearTimeout(pressTimer);
+}
+function dmPress(m: DanmakuMsg) {
+  dmRelease();
+  pressTimer = window.setTimeout(() => {
+    const t = m.text.trim();
+    if (!t) return;
+    if (window.confirm(`屏蔽包含「${t}」的弹幕？`)) addBlockRule(t);
+  }, 550);
 }
 
 /**
@@ -827,21 +845,25 @@ onBeforeUnmount(() => {
             <div class="mr-dm-reason">{{ dmErr }}</div>
             <button class="mr-retry" @click="connectDanmaku">重试</button>
           </div>
-          <div v-else-if="!msgs.length" class="mr-dm-empty">
+          <div v-else-if="!shownMsgs.length" class="mr-dm-empty">
             {{ dmState === "connecting" ? "正在连接弹幕…" : "已连接，等待弹幕…" }}
           </div>
           <div
-            v-for="(m, i) in msgs"
+            v-for="(m, i) in shownMsgs"
             :key="`${m.ts}-${i}`"
             class="mr-dm-row"
             :style="{ fontSize: listSize + 'px', lineHeight: listSize + 9 + 'px' }"
+            @pointerdown="dmPress(m)"
+            @pointerup="dmRelease"
+            @pointercancel="dmRelease"
+            @pointerleave="dmRelease"
           >
             <span class="mr-dm-u" :style="m.color && m.color !== '#ffffff' ? { color: m.color } : {}">{{ m.user }}</span>
             <span class="mr-dm-t">{{ m.text }}</span>
           </div>
         </template>
         <!-- 「最新」回底按钮：用户上滑翻看时出现（对齐 Simple Live） -->
-        <button v-if="dmManual && msgs.length" class="mr-latest" @click="toBottom">最新 ↓</button>
+        <button v-if="dmManual && shownMsgs.length" class="mr-latest" @click="toBottom">最新 ↓</button>
       </div>
 
       <!-- 底部操作条：44px。左「弹幕开关」+ 中「说点什么…」+ 右「更多」 -->
@@ -935,10 +957,12 @@ onBeforeUnmount(() => {
           <span class="mr-set-l">列表字号 {{ listSize }}</span>
           <input v-model.number="listSize" type="range" min="12" max="20" step="1" class="mr-range" />
         </label>
-        <label class="mr-set-row">
+        <div class="mr-set-row">
           <span class="mr-set-l">屏蔽词</span>
-          <input v-model="dmBlock" class="mr-text" placeholder="逗号分隔，命中不显示" />
-        </label>
+        </div>
+        <div style="padding: 0 0 8px">
+          <DmBlockEditor />
+        </div>
 
         <template v-if="isSoop()">
           <div class="mr-sheet-head">播放方式</div>

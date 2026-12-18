@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import Hls from "hls.js";
 import mpegts from "mpegts.js";
+import { listen } from "@tauri-apps/api/event";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { DanmakuMsg, PlayUrl } from "../api";
 import {
@@ -857,6 +858,32 @@ function seek(t: number) {
   if (v) v.currentTime = Math.max(0, t);
 }
 
+/* 缩到托盘/最小化隐藏时停止播放，恢复窗口再继续（省声音、省流量）。
+ * iframe 平台没法从外面暂停：隐藏时直接卸载 iframe，回来重建重新加载。 */
+const winHidden = ref(false);
+let resumeOnShow = false;
+let unWinVis: (() => void) | null = null;
+onMounted(async () => {
+  try {
+    unWinVis = await listen<boolean>("win-visible", (e) => {
+      winHidden.value = !e.payload;
+      const v = videoRef.value;
+      if (winHidden.value) {
+        if (v) {
+          resumeOnShow = !v.paused;
+          v.pause();
+        }
+      } else if (v && resumeOnShow) {
+        resumeOnShow = false;
+        v.play().catch(() => {});
+      }
+    });
+  } catch {
+    /* 纯浏览器调试没有 Tauri 事件 */
+  }
+});
+onBeforeUnmount(() => unWinVis?.());
+
 defineExpose({ reload, seek });
 </script>
 
@@ -875,7 +902,7 @@ defineExpose({ reload, seek });
   >
     <!-- 走官方 iframe 的平台（YouTube / Twitch，以及切成「官方播放页」的 SOOP） -->
     <iframe
-      v-if="isEmbed"
+      v-if="isEmbed && !winHidden"
       ref="embedRef"
       class="embed"
       :src="embedSrc"

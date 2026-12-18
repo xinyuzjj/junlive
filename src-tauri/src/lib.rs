@@ -15,6 +15,87 @@ mod proxy;
 
 use model::*;
 
+/// 关闭/最小化主窗口时是否缩到系统托盘（前端设置页控制，默认开）。
+static TRAY_MIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+#[tauri::command]
+fn set_tray_mode(enabled: bool) {
+    TRAY_MIN.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 把文本写到用户选好的路径（导出关注用；路径来自系统另存为对话框）。
+#[tauri::command]
+fn write_text_file(path: String, content: String) -> Result<(), String> {
+    std::fs::write(&path, content).map_err(|e| format!("写入失败：{e}"))
+}
+
+/// 关闭确认弹窗的选择：tray = 缩到托盘，quit = 直接退出。
+#[tauri::command]
+fn close_action(app: tauri::AppHandle, action: String) {
+    match action.as_str() {
+        "quit" => app.exit(0),
+        "tray" => {
+            #[cfg(desktop)]
+            {
+                use tauri::{Emitter, Manager};
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                    let _ = app.emit("win-visible", false);
+                }
+            }
+            #[cfg(not(desktop))]
+            let _ = &app;
+        }
+        _ => {}
+    }
+}
+
+#[cfg(desktop)]
+fn show_main_window(app: &tauri::AppHandle) {
+    use tauri::{Emitter, Manager};
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+    let _ = app.emit("win-visible", true);
+}
+
+/// 托盘图标：左键显示主窗口，右键菜单「显示主窗口 / 退出」。
+#[cfg(desktop)]
+fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    let show = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let mut b = TrayIconBuilder::new()
+        .tooltip("JunLive")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, e| match e.id.as_ref() {
+            "show" => show_main_window(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, e| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = e
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        b = b.icon(icon.clone());
+    }
+    b.build(app)?;
+    Ok(())
+}
+
 #[tauri::command]
 async fn list_platforms() -> Vec<PlatformInfo> {
     platforms::all()
@@ -579,19 +660,44 @@ pub mod routing {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_immersive::init())
         // 自动更新：前端通过 @tauri-apps/plugin-updater 检查 / 下载 / 安装
         .plugin(tauri_plugin_updater::Builder::new().build())
         // 更新装完要重启进程才生效
         .plugin(tauri_plugin_process::init())
-        .setup(|_app| {
+        .setup(|app| {
             // 启动本地流代理
             tauri::async_runtime::spawn(async {
                 proxy::start().await;
             });
+            #[cfg(desktop)]
+            setup_tray(app)?;
             Ok(())
         })
+        // 关闭/最小化缩到托盘：开关打开时关窗口只隐藏，最小化也藏起来
+        .on_window_event(|window, event| {
+            #[cfg(desktop)]
+            if window.label() == "main"
+                && TRAY_MIN.load(std::sync::atomic::Ordering::Relaxed)
+            {
+                match event {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        // 不直接隐藏：让前端弹确认框选「缩托盘 / 直接退出」
+                        api.prevent_close();
+                        use tauri::Emitter;
+                        let _ = window.emit("tray-close-asked", ());
+                    }
+                    _ => {}
+                }
+            }
+            #[cfg(not(desktop))]
+            let _ = (window, event);
+        })
         .invoke_handler(tauri::generate_handler![
+            set_tray_mode,
+            close_action,
+            write_text_file,
             list_platforms,
             get_categories,
             get_rooms,

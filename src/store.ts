@@ -74,6 +74,9 @@ function loadTheme(): ThemeMode {
 }
 
 const FOLLOW_KEY = "junlive.follows";
+/** 关注导出文件的格式标识与版本号（加可选字段不用升版本，破坏性变更才升） */
+const FOLLOW_EXPORT_FORMAT = "junlive-follows";
+const FOLLOW_EXPORT_VERSION = 1;
 /** 平台导航栏偏好：隐藏哪些平台 + 自定义顺序（存平台 id 数组） */
 const NAV_PREF_KEY = "junlive.navPrefs";
 function loadNavPrefs(): { hidden: string[]; order: string[] } {
@@ -317,6 +320,83 @@ export const store = reactive({
     f.live = live;
     f.replay = replay;
     saveFollows(this.follows);
+  },
+
+  /**
+   * 导出关注列表：带格式/版本号信封，方便以后加字段、跨版本读。
+   * 导入端同时兼容旧版直接导出数组的文件。
+   */
+  exportFollows(): string {
+    return JSON.stringify(
+      {
+        format: FOLLOW_EXPORT_FORMAT,
+        version: FOLLOW_EXPORT_VERSION,
+        exported_at: new Date().toISOString(),
+        counts: { follows: this.follows.length },
+        follows: this.follows,
+      },
+      null,
+      2,
+    );
+  },
+
+  /**
+   * 导入关注列表。接受新版信封或旧版裸数组；未知字段忽略，已关注的跳过。
+   * `pinned` / `replay` 等字段原样保留。
+   */
+  importFollows(raw: string): { added: number; skipped: number; invalid: number } {
+    const data = JSON.parse(raw);
+    let arr: unknown;
+    if (Array.isArray(data)) {
+      arr = data;
+    } else if (data && typeof data === "object") {
+      const d = data as Record<string, unknown>;
+      if (d.format !== undefined && d.format !== FOLLOW_EXPORT_FORMAT) {
+        throw new Error("不是 JunLive 关注列表导出文件");
+      }
+      if (d.version !== undefined) {
+        if (!Number.isInteger(d.version) || (d.version as number) < 1) {
+          throw new Error("文件版本号无效");
+        }
+        if ((d.version as number) > FOLLOW_EXPORT_VERSION) {
+          throw new Error("文件来自更新版本的 JunLive，请先升级应用");
+        }
+      }
+      arr = d.follows;
+    }
+    if (!Array.isArray(arr)) throw new Error("文件格式不对：需要关注列表导出的 JSON");
+    let added = 0;
+    let skipped = 0;
+    let invalid = 0;
+    for (const item of arr) {
+      const platform = typeof item?.platform === "string" ? item.platform.trim() : "";
+      const roomId =
+        typeof item?.room_id === "string" || typeof item?.room_id === "number"
+          ? String(item.room_id).trim()
+          : "";
+      if (!platform || !roomId) {
+        invalid++;
+        continue;
+      }
+      if (this.isFollowed(platform, roomId)) {
+        skipped++;
+        continue;
+      }
+      const live = item.live === "LIVE" || item.live === "OFFLINE" ? item.live : "UNKNOWN";
+      this.follows.push({
+        platform,
+        room_id: roomId,
+        streamer: typeof item.streamer === "string" ? item.streamer : "",
+        avatar: typeof item.avatar === "string" ? item.avatar : "",
+        added: typeof item.added === "number" ? item.added : Date.now(),
+        live,
+        ...(item.pinned ? { pinned: true } : {}),
+        ...(item.replay ? { replay: true } : {}),
+      });
+      added++;
+    }
+    if (added) saveFollows(this.follows, { force: true });
+    return { added, skipped, invalid };
   },
 
   /** 清空关注列表（设置页的「数据管理」用） */

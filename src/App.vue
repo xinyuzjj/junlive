@@ -6,6 +6,7 @@ import { listPlatforms, parseInput } from "./api";
 import { store } from "./store";
 import { scheduleStartupCheck } from "./updater";
 import MobileShell from "./mobile/Shell.vue";
+import CloseDialog from "./components/CloseDialog.vue";
 
 const router = useRouter();
 const kw = ref("");
@@ -239,6 +240,9 @@ function switchPlatform(id: string) {
       </button>
     </nav>
   </div>
+
+  <!-- 点关闭时的「缩托盘 / 直接退出」确认框（仅桌面端会收到事件） -->
+  <CloseDialog v-if="!isMobile" />
 </template>
 
 <style scoped>

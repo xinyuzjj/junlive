@@ -3,6 +3,7 @@ import App from "./App.vue";
 import router from "./router";
 import { store, systemPrefersDark } from "./store";
 import { setBilibiliCookie } from "./api";
+import "./trayMode";
 import "./style.css";
 
 /**

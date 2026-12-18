@@ -27,7 +27,7 @@ dist-ssr
 # ---------------- Rust / Tauri ----------------
 src-tauri/target/
 # Tauri 自动生成的权限 schema（每次构建重新生成）
-src-tauri/gen/schemas/
+src-tauri/gen/
 
 # ---------------- 敏感信息（绝对不要提交） ----------------
 # 各平台 Cookie / 登录态

@@ -14,6 +14,7 @@
 import Hls from "hls.js";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { PlayUrl, ReplayDanmaku, ReplayHighlight, ReplayQuality } from "../api";
+import { isBlocked } from "../dmSettings";
 
 const props = defineProps<{
   /** 播放地址（带签名的 m3u8，已包成本地代理地址） */
@@ -375,7 +376,7 @@ function flushDm() {
 }
 
 function flyDm(text: string, color: string) {
-  if (!dmOn.value || !text.trim()) return;
+  if (!dmOn.value || !text.trim() || isBlocked(text)) return;
   const h = wrapRef.value?.clientHeight || 400;
   const cfg = dmCfg.value;
   // 行高跟着字号走，字号调大后不会叠在一起

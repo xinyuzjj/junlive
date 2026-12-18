@@ -1,6 +1,6 @@
 [package]
 name = "junlive"
-version = "1.3.7"
+version = "1.3.8"
 license = "MIT"
 description = "JunLive —— 多平台直播聚合桌面客户端（斗鱼/虎牙/B站/抖音/YouTube/SOOP/Twitch）"
 authors = ["xinyuzjj"]
@@ -19,8 +19,10 @@ crate-type = ["staticlib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-opener = "2"
+# 导出关注时弹系统「另存为」对话框选保存位置
+tauri-plugin-dialog = "2"
 tauri-plugin-immersive = { path = "plugins/tauri-plugin-immersive" }
 # 自动更新：检查 GitHub Releases 上的 latest.json，验签后下载安装
 tauri-plugin-updater = "2"

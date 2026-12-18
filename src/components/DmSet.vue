@@ -9,7 +9,6 @@ import { ref } from "vue";
 import {
   DM_COLOR_MODES,
   dmArea,
-  dmBlock,
   dmColorMode,
   dmCustom,
   dmOn,
@@ -77,10 +76,7 @@ const show = ref(false);
           <option :value="1">全屏</option>
         </select>
       </label>
-      <label class="row col">
-        <span>屏蔽词</span>
-        <input v-model="dmBlock" placeholder="逗号分隔，命中不显示" />
-      </label>
+
     </div>
   </div>
 </template>
@@ -111,7 +107,7 @@ const show = ref(false);
   position: absolute;
   right: 0;
   bottom: 32px;
-  width: 210px;
+  width: 260px;
   background: rgba(22, 24, 28, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 8px;

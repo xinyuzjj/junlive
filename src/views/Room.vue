@@ -13,6 +13,8 @@ import {
   type RoomDetail,
 } from "../api";
 import { store } from "../store";
+import { addBlockRule, dmRules, isBlocked } from "../dmSettings";
+import DmBlockEditor from "../components/DmBlockEditor.vue";
 import { chatSrc, isEmbedPlatform } from "../embed";
 import {
   getReplayDanmaku,
@@ -54,6 +56,15 @@ const loading = ref(true);
 const error = ref("");
 
 const msgs = ref<DanmakuMsg[]>([]);
+const showBlock = ref(false);
+/** 右侧弹幕列表：跟飞屏一样过一遍屏蔽词 */
+const shownMsgs = computed(() => msgs.value.filter((m) => !isBlocked(m.text)));
+/** 点某条弹幕旁的 ⊘ 把这条加进屏蔽词 */
+function blockMsg(text: string) {
+  const t = text.trim();
+  if (!t) return;
+  if (window.confirm(`屏蔽包含「${t}」的弹幕？`)) addBlockRule(t);
+}
 
 /* ---------------- 直播回放（斗鱼） ----------------
  *
@@ -753,8 +764,24 @@ function toggleFollow() {
       <aside class="danmu">
         <div class="d-head">
           <span>弹幕</span>
-          <span v-if="!isYtChat" class="badge">{{ msgs.length }}</span>
-          <span v-else class="badge">官方</span>
+          <div class="d-head-r">
+            <button
+              v-if="!isYtChat"
+              class="d-block-btn"
+              :class="{ on: showBlock || dmRules.length }"
+              title="屏蔽词设置"
+              @click="showBlock = !showBlock"
+            >
+              屏蔽词<template v-if="dmRules.length"> · {{ dmRules.length }}</template>
+            </button>
+            <span v-if="!isYtChat" class="badge">{{ shownMsgs.length }}</span>
+            <span v-else class="badge">官方</span>
+          </div>
+        </div>
+
+        <!-- 屏蔽词面板：从弹幕栏头部展开，不再塞在播放器设置里 -->
+        <div v-if="showBlock && !isYtChat" class="d-block-panel">
+          <DmBlockEditor />
         </div>
 
         <!-- YouTube：官方 live_chat（自带发送框，未登录只能看） -->
@@ -770,14 +797,21 @@ function toggleFollow() {
         <template v-else>
           <div ref="listRef" class="d-list">
             <div v-if="danmuErr" class="d-err">{{ danmuErr }}</div>
-            <div v-for="(m, i) in msgs" :key="i" class="dm">
+            <div v-for="(m, i) in shownMsgs" :key="i" class="dm">
               <span
                 class="dm-user"
                 :style="m.color && m.color !== '#ffffff' ? { color: m.color } : {}"
               >{{ m.user }}：</span>
               <span class="dm-text">{{ m.text }}</span>
+              <button
+                class="dm-block"
+                title="屏蔽这条弹幕（按关键词）"
+                @click.stop="blockMsg(m.text)"
+              >
+                ⊘
+              </button>
             </div>
-            <div v-if="!msgs.length && !danmuErr" class="d-empty">
+            <div v-if="!shownMsgs.length && !danmuErr" class="d-empty">
               {{
                 curReplay
                   ? "回放弹幕会跟着进度飘出来"
@@ -1209,6 +1243,30 @@ function toggleFollow() {
   flex-direction: column;
   overflow: hidden;
 }
+.d-head-r {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.d-block-btn {
+  font-size: 11.5px;
+  font-weight: 400;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--chip);
+  border: 1px solid transparent;
+  color: var(--fg-dim);
+}
+.d-block-btn.on {
+  color: var(--fg);
+  border-color: var(--border);
+}
+.d-block-panel {
+  flex: none;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
 .d-head {
   display: flex;
   align-items: center;
@@ -1245,12 +1303,34 @@ function toggleFollow() {
   background: var(--panel);
 }
 .dm {
+  position: relative;
   font-size: 12.5px;
   line-height: 1.65;
-  padding: 2px 0;
+  padding: 2px 22px 2px 0;
   word-break: break-word;
   color: var(--fg);
   animation: fadein 0.22s ease;
+}
+/* 每条弹幕右侧的 ⊘：平时隐形，悬停该行才出现，点了把这条文本加进屏蔽词 */
+.dm-block {
+  position: absolute;
+  right: 0;
+  top: 2px;
+  background: transparent;
+  border: none;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--fg-dim);
+  opacity: 0;
+  height: auto;
+}
+.dm:hover .dm-block {
+  opacity: 0.7;
+}
+.dm-block:hover {
+  opacity: 1;
+  color: var(--danger);
 }
 @keyframes fadein {
   from {

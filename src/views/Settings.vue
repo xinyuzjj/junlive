@@ -29,6 +29,7 @@ import {
   youtubeLogin,
 } from "../api";
 import { store } from "../store";
+import { trayMin } from "../trayMode";
 import { soopMode } from "../soopMode";
 import {
   checkUpdate,
@@ -44,14 +45,16 @@ import { appVersion, loadVersion } from "../version";
 import {
   DM_COLOR_MODES,
   dmArea,
-  dmBlock,
+  dmBlockOn,
   dmColorMode,
   dmCustom,
   dmOn,
   dmOpacity,
   dmSize,
   dmSpeed,
+  clearBlockRules,
 } from "../dmSettings";
+import DmBlockEditor from "../components/DmBlockEditor.vue";
 
 const router = useRouter();
 
@@ -114,7 +117,8 @@ function resetDm() {
   dmSize.value = 20;
   dmSpeed.value = 9;
   dmArea.value = 0.5;
-  dmBlock.value = "";
+  clearBlockRules();
+  dmBlockOn.value = true;
   dmColorMode.value = "auto";
   dmCustom.value = "#ffd400";
   dmMsg.value = "已恢复默认";
@@ -294,6 +298,18 @@ async function clearCookies() {
       </div>
     </section>
 
+    <!-- 3. 窗口（仅桌面端有意义，移动端照常显示开关但不生效） -->
+    <section class="card">
+      <div class="card-title">窗口</div>
+      <label class="sw">
+        <input v-model="trayMin" type="checkbox" />
+        <span>关闭窗口时可缩到系统托盘</span>
+      </label>
+      <p class="hint">
+        最小化始终缩到任务栏，不会进托盘。开启此项后，点关闭按钮会弹窗问「缩到托盘」还是「直接退出」；彻底退出选「直接退出」或右键托盘图标选「退出」。关闭此项则关闭窗口即直接退出。
+      </p>
+    </section>
+
     <!-- 4. 弹幕 -->
     <section class="card">
       <div class="card-title">弹幕</div>
@@ -347,8 +363,8 @@ async function clearCookies() {
         </label>
       </div>
 
+      <DmBlockEditor />
       <div class="row" style="margin-top: 10px">
-        <input v-model="dmBlock" placeholder="屏蔽词，逗号分隔（如：广告, 关注, 抽奖）" />
         <button @click="resetDm">恢复默认</button>
       </div>
       <div v-if="dmMsg" class="ok">{{ dmMsg }}</div>
