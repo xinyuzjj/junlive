@@ -238,8 +238,10 @@ pub async fn replay_danmaku(hash_id: &str, start_time: i64) -> Result<Vec<Replay
     let mut start: i64 = 0;
     let mut base: Option<i64> = None;
 
-    // 最多 8 页 × 500 条 = 4000 条，够一场看；再多也没意义（弹幕太密会刷屏）
-    for _ in 0..8 {
+    // 翻到这一段结束（接口 end_time <= start 或不足 500 条为止）。
+    // 之前固定 8 页 = 4000 条，只够 2 小时段的前半小时左右 —— 跳到后面的进度就再也没弹幕了。
+    // 2 小时热门场实测约 35 页 / 1.7 万条；上限 60 页（3 万条）兜底，防止异常情况下无限翻。
+    for _ in 0..60 {
         let url = format!(
             "https://v.douyu.com/wgapi/vod/center/getBarrageList?vid={hash_id}&start_time={start}&end_time=-1"
         );
