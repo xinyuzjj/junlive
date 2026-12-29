@@ -87,15 +87,40 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.1.0' }}
           releaseName: "JunLive ${{ github.ref_type == 'tag' && github.ref_name || 'v0.1.0' }}"
           releaseBody: |
-            多平台直播聚合桌面客户端（斗鱼 / 虎牙 / 哔哩哔哩 / 抖音 / YouTube / SOOP / Twitch）。
+            多平台直播聚合桌面客户端（斗鱼 / 虎牙 / 哔哩哔哩 / 抖音 / YouTube / SOOP / Twitch / PandaLive）。
 
             下载对应系统的安装包：
-            - **Windows**：`.msi`（MSI 安装包）或 `-setup.exe`（NSIS 安装包）
+            - **Windows**：`.msi`（MSI 安装包）、`-setup.exe`（NSIS 安装包）或 `-portable-x64.zip`（便携版，解压运行 `.bat`）
             - **macOS**：`.dmg`（Apple Silicon 选 `aarch64`，Intel 选 `x64`）
             - **Linux**：`.AppImage`（免安装）/ `.deb`（Debian、Ubuntu）/ `.rpm`（Fedora、RHEL）
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
+
+      # Windows 便携版：exe + WebView2Loader.dll + 启动器 bat 打成一个 zip。
+      # 不走安装器；bat 会把 WebView2 数据目录设到解压目录的 data\，登录/关注/设置跟着文件夹走。
+      - name: 打 Windows 便携版
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || 'v0.1.0' }}"
+          $dir = "portable/JunLive-portable"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item "src-tauri/target/release/junlive.exe" $dir
+          Copy-Item "src-tauri/webview2/WebView2Loader.dll" $dir
+          Copy-Item "scripts/portable-launcher.bat" "$dir/JunLive-portable.bat"
+          Compress-Archive -Path $dir -DestinationPath "JunLive-${tag}-portable-x64.zip" -Force
+          Get-ChildItem $dir
+
+      - name: 把便携版传进 Release
+        if: matrix.platform == 'windows-latest'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_type == 'tag' && github.ref_name || 'v0.1.0' }}"
+          gh release upload "$TAG" "JunLive-${TAG}-portable-x64.zip" --clobber
+          gh release view "$TAG" --json assets -q '.assets[].name'
 
   # 顺带把 Android APK 也发到同一个 Release。
   # needs: build —— 桌面那四个 job 里 tauri-action 会把 Release 创建出来，

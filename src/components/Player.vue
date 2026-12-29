@@ -579,7 +579,10 @@ function attach(p: PlayUrl | null) {
     //
     // 另外：都不要开 lowLatencyMode —— 它靠「减小缓冲 + 快速追帧」换延迟，
     // 网络一抖就露馅（实测 Twitch 自建流会一卡一卡）。
-    const overseas = props.platform === "twitch" || props.platform === "soop";
+    const overseas =
+      props.platform === "twitch" ||
+      props.platform === "soop" ||
+      props.platform === "pandalive";
     const hlsBuf = overseas
       ? {
           liveSyncDurationCount: 8,

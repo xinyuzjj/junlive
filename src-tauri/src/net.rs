@@ -2,7 +2,7 @@
 //!
 //! 两条通道：
 //! - `direct()`  国内平台直连（走代理反而更慢/被风控）
-//! - `via_proxy()` 海外平台（YouTube / Twitch / SOOP）走用户代理
+//! - `via_proxy()` 海外平台（YouTube / Twitch / SOOP / PandaLive）走用户代理
 //!
 //! 代理地址自动探测：环境变量 → Windows 系统代理（注册表）→ 无。
 

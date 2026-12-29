@@ -616,11 +616,11 @@ use immersive::{android_immersive, android_orientation};
 /// ⚠️ 必须与 `net.rs` 的分流保持一致，也与前端 `src/embed.ts` 的
 /// `OVERSEAS_PLATFORMS` 一致：
 ///   国内 bilibili / douyu / huya / douyin —— 直连
-///   海外 twitch / youtube / soop        —— 必须走代理
+///   海外 twitch / youtube / soop / pandalive —— 必须走代理
 ///
 /// 之前这里是**全局**给 WebView 挂代理，等于让斗鱼虎牙B站抖音也绕代理走一圈，
 /// 那是「国内外混在一起」，既慢又可能触发风控。三处必须一致，改一处就要改三处。
-pub const OVERSEAS_PLATFORMS: &[&str] = &["twitch", "youtube", "soop"];
+pub const OVERSEAS_PLATFORMS: &[&str] = &["twitch", "youtube", "soop", "pandalive"];
 
 /// 这个平台要不要走代理。放到子模块里定义，避免 `#[tauri::command]`
 /// 生成的宏在 lib.rs 顶层与 `generate_handler!` 撞名（E0255）。

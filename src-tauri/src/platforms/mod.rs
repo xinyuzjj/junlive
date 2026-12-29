@@ -1,10 +1,11 @@
-//! 平台注册表：把 7 个平台的实现统一到一组函数上。
+//! 平台注册表：把 8 个平台的实现统一到一组函数上。
 
 pub mod bilibili;
 pub mod douyin;
 pub mod douyin_a_bogus;
 pub mod douyu;
 pub mod huya;
+pub mod pandalive;
 pub mod soop;
 pub mod twitch;
 pub mod youtube;
@@ -55,6 +56,12 @@ pub fn all() -> Vec<PlatformInfo> {
             color: "#9146FF".into(),
             danmaku: true,
         },
+        PlatformInfo {
+            id: "pandalive".into(),
+            name: "PandaLive".into(),
+            color: "#F2477A".into(),
+            danmaku: false,
+        },
     ]
 }
 
@@ -67,6 +74,7 @@ pub async fn categories(platform: &str) -> Result<Vec<Category>, String> {
         "youtube" => youtube::categories().await,
         "soop" => soop::categories().await,
         "twitch" => twitch::categories().await,
+        "pandalive" => pandalive::categories().await,
         other => Err(format!("未知平台: {other}")),
     }
 }
@@ -80,6 +88,7 @@ pub async fn rooms(platform: &str, category: &str, page: u32) -> Result<RoomList
         "youtube" => youtube::rooms(category, page).await,
         "soop" => soop::rooms(category, page).await,
         "twitch" => twitch::rooms(category, page).await,
+        "pandalive" => pandalive::rooms(category, page).await,
         other => Err(format!("未知平台: {other}")),
     }
 }
@@ -93,6 +102,7 @@ pub async fn search(platform: &str, keyword: &str, page: u32) -> Result<RoomList
         "youtube" => youtube::search(keyword, page).await,
         "soop" => soop::search(keyword, page).await,
         "twitch" => twitch::search(keyword, page).await,
+        "pandalive" => pandalive::search(keyword, page).await,
         other => Err(format!("未知平台: {other}")),
     }
 }
@@ -106,6 +116,7 @@ pub async fn room_detail(platform: &str, room_id: &str) -> Result<RoomDetail, St
         "youtube" => youtube::room_detail(room_id).await,
         "soop" => soop::room_detail(room_id).await,
         "twitch" => twitch::room_detail(room_id).await,
+        "pandalive" => pandalive::room_detail(room_id).await,
         other => Err(format!("未知平台: {other}")),
     }
 }

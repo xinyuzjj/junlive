@@ -2,9 +2,9 @@
 
 # JunLive
 
-**把七个直播平台装进同一个窗口的桌面客户端**
+**把八个直播平台装进同一个窗口的桌面客户端**
 
-斗鱼 · 虎牙 · 哔哩哔哩 · 抖音 · YouTube · SOOP · Twitch
+斗鱼 · 虎牙 · 哔哩哔哩 · 抖音 · YouTube · SOOP · Twitch · PandaLive
 
 [![Release](https://img.shields.io/github/v/release/xinyuzjj/junlive?label=%E4%B8%8B%E8%BD%BD%E6%9C%80%E6%96%B0%E7%89%88&style=flat-square&color=ff5d23)](https://github.com/xinyuzjj/junlive/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/xinyuzjj/junlive/release.yml?style=flat-square&label=%E4%B8%89%E5%B9%B3%E5%8F%B0%E6%9E%84%E5%BB%BA&color=00c853)](https://github.com/xinyuzjj/junlive/actions)
@@ -98,6 +98,7 @@
 | YouTube | ✅ 分类 | ✅ | ✅ 官方播放器 ² | ✅ 自建 live_chat | — | 需要 |
 | SOOP | ✅ 分类 | ✅ | ✅ 自建流 / 官方播放器 ² | ✅ 自建 WebSocket | — | 需要 |
 | Twitch | ✅ 游戏分类 | ✅ | ✅ 官方播放器 ² | ✅ 走代理隧道 | — | 需要 |
+| PandaLive | ✅ 分区（站内接口不支持按分区筛，本地筛） | — | ✅ HLS | — | — | 需要 |
 
 <sub>
 
@@ -247,7 +248,7 @@ git tag v1.0.1 && git push origin v1.0.1
 
 应用内「设置」页：
 
-1. **代理** —— 国内四平台直连不走代理；YouTube / Twitch / SOOP 走这里配置的代理。
+1. **代理** —— 国内四平台直连不走代理；YouTube / Twitch / SOOP / PandaLive 走这里配置的代理。
    留空 = 自动探测系统代理。
 2. **SOOP 播放方式** —— 自建流 / 官方播放器 / 官方完整播放页（见上文说明）。
 3. **弹幕** —— 全局默认值（开关 / 不透明度 / 颜色 / 字号 / 速度 / 区域 / 屏蔽词），

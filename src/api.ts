@@ -245,6 +245,8 @@ export function parseInput(
     [/sooplive\.co\.kr\/(\w+)/, "soop", (m) => m[1]],
     [/afreecatv\.com\/(\w+)/, "soop", (m) => m[1]],
     [/twitch\.tv\/(\w+)/, "twitch", (m) => m[1]],
+    [/pandalive\.co\.kr\/(?:live\/)?play\/([\w]+)/, "pandalive", (m) => m[1]],
+    [/pandalive\.co\.kr\/channel\/([\w]+)/, "pandalive", (m) => m[1]],
   ];
 
   for (const [re, platform, pick] of rules) {
@@ -398,7 +400,7 @@ export const closeAction = (action: "tray" | "quit") =>
  *
  * ⚠️ 与 Rust 侧 `lib.rs::OVERSEAS_PLATFORMS` 和 `net.rs` 的分流必须一致：
  *   国内 bilibili / douyu / huya / douyin —— 直连
- *   海外 twitch / youtube / soop        —— 必须走代理
+ *   海外 twitch / youtube / soop / pandalive —— 必须走代理
  * 混用会导致国内平台绕远路变慢，海外平台连不上。
  */
 export async function needsProxy(platform: string): Promise<boolean> {

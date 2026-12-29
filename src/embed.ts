@@ -50,9 +50,9 @@ export function isEmbedPlatform(p?: string): boolean {
  * 海外平台连不上的根源。
  *
  * 国内：bilibili / douyu / huya / douyin —— 直连
- * 海外：twitch / youtube / soop —— 必须走代理
+ * 海外：twitch / youtube / soop / pandalive —— 必须走代理
  */
-const OVERSEAS_PLATFORMS = ["twitch", "youtube", "soop"];
+const OVERSEAS_PLATFORMS = ["twitch", "youtube", "soop", "pandalive"];
 
 /** 当前是不是在看海外平台 —— 决定 WebView 要不要用代理 */
 export function isOverseas(platform: string | undefined): boolean {
