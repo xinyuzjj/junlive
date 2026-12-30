@@ -333,8 +333,9 @@ function switchPlatform(id: string) {
   gap: 6px;
   overflow-x: auto;
   scrollbar-width: none;
-  flex: none;
-  max-width: 48%;
+  /* 平台多了之后固定 48% 会把最后一个标签切掉：允许它随窗口收缩，搜索框优先让位 */
+  flex: 0 1 auto;
+  min-width: 0;
   margin-left: 6px;
 }
 .platforms::-webkit-scrollbar {
@@ -375,8 +376,8 @@ function switchPlatform(id: string) {
 
 .searchbox {
   position: relative;
-  flex: none;
-  width: 300px;
+  flex: 0 100 300px;
+  min-width: 120px;
 }
 .searchbox input {
   width: 100%;
